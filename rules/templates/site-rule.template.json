@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "replace-with-stable-unique-id",
+  "name": "Replace With Rule Name",
+  "description": "Describe the single known page problem this rule fixes.",
+  "version": "1.0.0",
+  "author": "Your Name or Handle",
+  "license": "MIT",
+  "matches": [
+    {
+      "host": "example.com",
+      "includeSubdomains": false,
+      "paths": ["/articles/*"]
+    }
+  ],
+  "enabledByDefault": false,
+  "riskLevel": "low",
+  "priority": 0,
+  "actions": [
+    {
+      "id": "hide-known-overlay",
+      "type": "hide-element",
+      "selector": ".known-overlay",
+      "enabled": true,
+      "maxMatches": 1
+    }
+  ]
+}

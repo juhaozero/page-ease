@@ -1,0 +1,58 @@
+name: Bug report
+description: Report a broken behavior in PageEase
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include page content, passwords, clipboard data, or security vulnerability details in public issues. Report vulnerabilities privately via SECURITY.md.
+  - type: input
+    id: version
+    attributes:
+      label: PageEase version
+      placeholder: "0.0.0"
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version
+      placeholder: "Chrome 132 / Edge 132"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. See ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Safe diagnostics or logs (optional)
+      description: Remove anything unrelated; logs contain only rule IDs, action IDs, codes, hosts, and timestamps.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues.
+          required: true
+        - label: This report contains no secrets, page content, or private data.
+          required: true

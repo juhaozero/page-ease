@@ -1,0 +1,50 @@
+name: Site rule contribution
+description: Propose a declarative site rule for PageEase
+labels: ["rule"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read docs/RULE_CONTRIBUTING.md first. Rules are JSON data, never scripts. Do not include private page content.
+  - type: input
+    id: site
+    attributes:
+      label: Site host
+      placeholder: "example.com"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Page problem
+      description: What known, low-risk interference does the rule fix?
+    validations:
+      required: true
+  - type: textarea
+    id: rule
+    attributes:
+      label: Rule JSON
+      description: Use rules/templates/site-rule.template.json and include author, license (MIT), selector, and maxMatches.
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification and risk notes
+      description: How did you verify the selector? What nearby protected elements exist? What happens if the site changes?
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: The rule uses schemaVersion 1 and license MIT.
+          required: true
+        - label: The rule only uses hide-element (no remove-element, no code).
+          required: true
+        - label: The selector does not target forms, inputs, editors, navigation, payment areas, or security notices.
+          required: true
+        - label: The selector is not a whole-page selector and maxMatches is bounded.
+          required: true
