@@ -8,7 +8,12 @@ export type RuntimeRequest =
   | { type: "PAGE_RUNTIME_STOP_PICKER" }
   | { type: "PAGE_RUNTIME_UNDO_LAST" }
   | { type: "PAGE_RUNTIME_GET_SUMMARY" }
-  | { type: "PAGE_RUNTIME_APPLY_CANDIDATE"; candidateId: string };
+  | { type: "PAGE_RUNTIME_APPLY_CANDIDATE"; candidateId: string }
+  | {
+      type: "PAGE_RUNTIME_HIGHLIGHT_CANDIDATE";
+      candidateId: string | null;
+      persistent?: boolean;
+    };
 
 export type DetectionCandidateKind =
   "blocking-overlay" | "floating-component" | "dialog-prompt";
@@ -18,11 +23,12 @@ export interface RuntimeCandidateSummary {
   id: string;
   kind: DetectionCandidateKind;
   confidence: DetectionConfidence;
-  selector: string;
-  matchCount: number;
   areaRatio: number;
-  signals: string[];
   autoEligible: boolean;
+}
+
+export interface RuntimeHighlightStatus {
+  status: "highlighted" | "not-found" | "cleared";
 }
 
 export type RuntimeErrorCode =
@@ -72,6 +78,7 @@ export type RuntimeResponseDataMap = {
   PAGE_RUNTIME_UNDO_LAST: RuntimeUndoStatus;
   PAGE_RUNTIME_GET_SUMMARY: RuntimeSummary;
   PAGE_RUNTIME_APPLY_CANDIDATE: RuntimeCandidateApplyResult;
+  PAGE_RUNTIME_HIGHLIGHT_CANDIDATE: RuntimeHighlightStatus;
 };
 
 export type RuntimeResponse<T> =
@@ -80,9 +87,12 @@ export type RuntimeResponse<T> =
 export function isRuntimeRequest(value: unknown): value is RuntimeRequest {
   if (!isRecord(value) || typeof value.type !== "string") return false;
   if (value.type === "PAGE_RUNTIME_APPLY_CANDIDATE") {
+    return isCandidateId(value.candidateId);
+  }
+  if (value.type === "PAGE_RUNTIME_HIGHLIGHT_CANDIDATE") {
     return (
-      typeof value.candidateId === "string" &&
-      /^candidate-\d{1,3}$/.test(value.candidateId)
+      (value.candidateId === null || isCandidateId(value.candidateId)) &&
+      (value.persistent === undefined || typeof value.persistent === "boolean")
     );
   }
   return (
@@ -106,6 +116,10 @@ export function isRuntimeResponse(
       value.error.code === "RUNTIME_ERROR" ||
       value.error.code === "PICKER_START_FAILED")
   );
+}
+
+function isCandidateId(value: unknown): value is string {
+  return typeof value === "string" && /^candidate-\d{1,3}$/.test(value);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

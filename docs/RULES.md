@@ -307,9 +307,9 @@ preview   --cancel-----------> selecting
 
 保存前必须在当前 `document` 上检查选择器，展示匹配数量，并应用保护元素规则。已确认的安全阈值：**匹配数量超过 `20` 时阻止“仅隐藏一次”和保存规则**（与 `maxMatches` 默认值一致）；匹配到受保护元素时同样阻止。选择器命中任一受保护元素时，预览会阻止执行并提示选择更具体的元素。
 
-手动保存的本地规则固定使用以下范围：`matches: [{ host: 当前 hostname }]`（`includeSubdomains` 缺省 `false`，`paths` 缺省表示全路径）、`enabledByDefault: false`、`riskLevel: "low"`、动作 `hide-element`、`UserRuleRecord.enabled: true`，并在保存成功后立即执行一次隐藏（可撤销）。规则 `name` 使用当前界面语言的“本站点手动隐藏”加站点域名。
+手动保存的本地规则固定使用以下范围：`matches: [{ host: 当前 hostname }]`（`includeSubdomains` 缺省 `false`，`paths` 缺省表示全路径）、`enabledByDefault: false`、`riskLevel: "low"`、动作 `hide-element`、`UserRuleRecord.enabled: true`，并在保存成功后立即执行一次隐藏（可撤销）。保存规则时同时为该站点开启 `cleanupOverlays` 功能开关，保证已保存规则满足功能开关条件。规则 `name` 使用当前界面语言的“本站点手动隐藏”加站点域名。
 
-页面运行时的生效条件：全局 `enabled`、有效站点开关和设置 `manualRulesEnabled` 同时为真（不自动修改用户开关）。未开启自动模式时，站点开关默认关闭；开启自动模式后，未单独配置的站点默认生效，用户在 Popup 的逐站暂停会写入显式站点偏好并覆盖默认值。页面刷新后：未授权自动模式时保持 `activeTab` 模型，打开 Popup（或启动 Picker）时后台注入 `page-runtime` 并应用规则；开启自动模式并授予可选主机权限后，后台在 `http(s)` 页面加载完成时自动注入并激活运行时。
+页面运行时的生效条件：全局 `enabled`、有效站点开关、对应站点功能开关和设置 `manualRulesEnabled` 同时为真（内置规则还要求 `autoRepairEnabled`；不自动修改用户开关）。站点功能开关默认全部开启，已有站点显式保存的值保持不变。未开启自动模式时，站点开关默认关闭；开启自动模式后，未单独配置的站点默认生效，用户在 Popup 的逐站暂停会写入显式站点偏好并覆盖默认值。页面刷新后：未授权自动模式时保持 `activeTab` 模型，打开 Popup（或启动 Picker）时后台注入 `page-runtime` 并应用规则；开启自动模式并授予可选主机权限后，后台在 `http(s)` 页面加载完成时自动注入并激活运行时。
 
 MVP 先支持普通 DOM；开放 Shadow Root 和 closed Shadow Root 不在当前实现范围内。选择器生成器会忽略 `data-pageease-*` 扩展自身节点，并拒绝生成将选择器指向扩展 UI 的结果。
 

@@ -12,6 +12,13 @@ Use this checklist before tagging or publishing a PageEase release.
 - [ ] `pnpm build`
 - [ ] `pnpm check:manifest`
 
+## Publishing a release
+
+- [ ] Update the version in `package.json` and merge the change to `main`.
+- [ ] Create and push a `v*` tag matching that version, for example `git tag v0.1.0 && git push origin v0.1.0`.
+- [ ] Confirm the `Release` GitHub Actions workflow passes and publishes `pageease-chrome-mv3-<version>.zip` (with `manifest.json` at the archive root) plus its `.sha256` checksum as GitHub Release assets.
+- [ ] To reproduce the archive locally, run `pnpm zip` and use `.output/pageease-chrome-mv3-<version>.zip`.
+
 ## Permission and privacy review
 
 - [ ] `.output/chrome-mv3/manifest.json` declares required permissions only `storage`, `activeTab`, and `scripting`.

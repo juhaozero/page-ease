@@ -12,6 +12,10 @@ import {
 } from "../../rules/schema/rule-schema";
 import type { UiLanguage } from "../../shared/i18n/messages";
 import { translate } from "../../shared/i18n/messages";
+import type {
+  SitePreferences,
+  SitePreferencesPatch,
+} from "../../shared/settings/settings";
 import type { UndoManager } from "../undo/undo-manager";
 import { showPickerToast } from "./picker-toast";
 import { generateSelector } from "./selector-generator";
@@ -39,6 +43,10 @@ export interface PickerPreview {
 
 export interface PickerRepository {
   createUserRule(rule: unknown): Promise<unknown>;
+  updateSitePreferences(
+    hostname: string,
+    patch: SitePreferencesPatch,
+  ): Promise<SitePreferences>;
 }
 
 export interface ElementPickerOptions {
@@ -142,39 +150,76 @@ export function createElementPicker(
       }
       .panel {
         position: fixed;
-        right: 16px;
+        left: 50%;
         bottom: 16px;
-        width: min(360px, calc(100vw - 32px));
+        width: min(380px, calc(100vw - 32px));
         box-sizing: border-box;
-        padding: 14px 16px;
-        border-radius: 10px;
-        border: 1px solid #cbd5e1;
+        padding: 14px 16px 16px;
+        border-radius: 12px;
+        border: 1px solid #94a3b8;
+        border-top: 4px solid #2563eb;
         background: #ffffff;
         color: #0f172a;
         font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
-        box-shadow: 0 12px 32px rgba(15, 23, 42, 0.25);
+        box-shadow:
+          0 16px 44px rgba(15, 23, 42, 0.3),
+          0 2px 8px rgba(15, 23, 42, 0.12);
         pointer-events: auto;
+        transform: translateX(-50%);
       }
-      .panel-title { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
-      .hint { margin: 0 0 10px; color: #475569; }
+      .panel-title {
+        margin: 0 0 6px;
+        font-size: 15px;
+        font-weight: 700;
+        line-height: 1.35;
+      }
+      .hint { margin: 0 0 12px; color: #334155; }
       .info { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0 0 10px; }
       .info dt { color: #64748b; }
       .info dd { margin: 0; overflow-wrap: anywhere; }
-      .selector { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
       .warning { margin: 0 0 10px; color: #b45309; }
       .error { margin: 0 0 10px; color: #b91c1c; }
       .actions { display: flex; flex-wrap: wrap; gap: 8px; }
       button {
-        border: 1px solid #cbd5e1;
-        border-radius: 6px;
-        padding: 6px 10px;
-        background: #ffffff;
+        min-height: 34px;
+        border: 1px solid #94a3b8;
+        border-radius: 8px;
+        padding: 7px 12px;
+        background: #f8fafc;
         color: #0f172a;
         font: inherit;
+        font-weight: 500;
         cursor: pointer;
+        transition:
+          background-color 140ms ease,
+          border-color 140ms ease;
       }
+      button:hover:not(:disabled) { background: #eef2f7; border-color: #64748b; }
+      button:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
       button.primary { border-color: #1d4ed8; background: #1d4ed8; color: #ffffff; }
+      button.primary:hover:not(:disabled) { background: #1e40af; border-color: #1e40af; }
       button:disabled { opacity: 0.5; cursor: not-allowed; }
+      button[data-action="cancel"] {
+        border-color: #64748b;
+        background: #f1f5f9;
+        font-weight: 600;
+      }
+      .panel[data-state="selecting"] .actions { display: block; }
+      .panel[data-state="selecting"] button[data-action="cancel"] {
+        width: 100%;
+        min-height: 38px;
+        border-color: #0f172a;
+        background: #0f172a;
+        color: #ffffff;
+        font-weight: 600;
+      }
+      .panel[data-state="selecting"] button[data-action="cancel"]:hover:not(:disabled) {
+        border-color: #1e293b;
+        background: #1e293b;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        button { transition: none; }
+      }
     `;
 
     highlight = document.createElement("div");
@@ -194,6 +239,7 @@ export function createElementPicker(
 
   function render(): void {
     if (!panel) return;
+    panel.dataset.state = state;
     panel.replaceChildren();
 
     const title = createNode("p", "panel-title", t("pickerTitle"));
@@ -209,21 +255,13 @@ export function createElementPicker(
 
     if (state !== "preview" || !preview) return;
 
+    panel.appendChild(createNode("p", "hint", t("pickerSelectionSummary")));
     const info = document.createElement("dl");
     info.className = "info";
-    appendInfoRow(info, t("pickerTag"), preview.tagName);
-    if (preview.id) appendInfoRow(info, "id", preview.id);
-    appendInfoRow(info, t("pickerClass"), preview.className || "—");
     appendInfoRow(
       info,
       t("pickerSize"),
       `${preview.width} × ${preview.height}`,
-    );
-    appendInfoRow(
-      info,
-      t("pickerSelector"),
-      preview.selector ?? "—",
-      "selector",
     );
     appendInfoRow(info, t("pickerMatches"), String(preview.matchCount));
     panel.appendChild(info);
@@ -381,6 +419,11 @@ export function createElementPicker(
     }
 
     try {
+      // Saved hide rules only run when the matching site feature is on, so
+      // turn it on for this site before persisting the rule.
+      await options.repository.updateSitePreferences(options.hostname, {
+        features: { cleanupOverlays: true },
+      });
       await options.repository.createUserRule(validated.rule);
     } catch {
       busy = false;
@@ -548,10 +591,9 @@ export function createElementPicker(
     list: HTMLElement,
     label: string,
     value: string,
-    className?: string,
   ): void {
     list.appendChild(createNode("dt", "", label));
-    list.appendChild(createNode("dd", className ?? "", value));
+    list.appendChild(createNode("dd", "", value));
   }
 
   function createNode(tag: string, className: string, text = ""): HTMLElement {

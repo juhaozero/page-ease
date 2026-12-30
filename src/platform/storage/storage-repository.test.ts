@@ -45,6 +45,57 @@ describe("storage repository", () => {
     expect(storage.data[STORAGE_KEYS.sitePreferences]).toEqual({});
   });
 
+  it("only writes the preference key it changes", async () => {
+    const storage = new MemoryStorage();
+    const repository = createStorageRepository(storage);
+    await repository.getSettings();
+
+    const writes: Record<string, unknown>[] = [];
+    const persist = storage.set.bind(storage);
+    storage.set = async (items) => {
+      writes.push(items);
+      await persist(items);
+    };
+
+    await repository.updateSettings({ enabled: true });
+    expect(writes.at(-1)).not.toHaveProperty(STORAGE_KEYS.sitePreferences);
+
+    writes.length = 0;
+    await repository.updateSitePreferences("example.com", { enabled: true });
+    expect(writes.at(-1)).not.toHaveProperty(STORAGE_KEYS.settings);
+  });
+
+  it("defaults all site features to on while preserving explicit stored values", async () => {
+    const storage = new MemoryStorage();
+    storage.data[STORAGE_KEYS.schemaVersion] = STORAGE_SCHEMA_VERSION;
+    storage.data[STORAGE_KEYS.settings] = { ...DEFAULT_SETTINGS };
+    storage.data[STORAGE_KEYS.sitePreferences] = {
+      "example.com": {
+        hostname: "example.com",
+        enabled: true,
+        features: { restoreCopy: false },
+      },
+    };
+    const repository = createStorageRepository(storage);
+
+    expect(
+      (await repository.getSitePreferences("fresh.example")).features,
+    ).toEqual({
+      restoreSelection: true,
+      restoreCopy: true,
+      restoreContextMenu: true,
+      cleanupOverlays: true,
+    });
+    expect(
+      (await repository.getSitePreferences("example.com")).features,
+    ).toEqual({
+      restoreSelection: true,
+      restoreCopy: false,
+      restoreContextMenu: true,
+      cleanupOverlays: true,
+    });
+  });
+
   it("persists settings and keeps normalized sites isolated", async () => {
     const repository = createStorageRepository(new MemoryStorage());
 
@@ -65,7 +116,7 @@ describe("storage repository", () => {
     ).toMatchObject({
       hostname: "sub.example.com",
       enabled: false,
-      features: { restoreCopy: false },
+      features: { restoreCopy: true },
     });
   });
 

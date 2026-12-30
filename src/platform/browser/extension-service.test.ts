@@ -57,6 +57,8 @@ function defaultRuntimeData(request: RuntimeRequest): unknown {
         code: "CANDIDATE_NOT_FOUND",
         summary: emptySummary,
       };
+    case "PAGE_RUNTIME_HIGHLIGHT_CANDIDATE":
+      return { status: "highlighted" };
   }
 }
 
@@ -442,6 +444,89 @@ describe("extension service", () => {
     });
   });
 
+  it("highlights and clears detected page candidates through the runtime", async () => {
+    const { handler, sendToTab } = makeService();
+    sendToTab.mockResolvedValueOnce({
+      ok: true,
+      data: { status: "highlighted" },
+    });
+
+    expect(
+      await handler(
+        { type: "HIGHLIGHT_PAGE_CANDIDATE", candidateId: "candidate-1" },
+        extensionSender,
+      ),
+    ).toEqual({ ok: true, data: { status: "highlighted" } });
+    expect(sendToTab).toHaveBeenCalledWith(12, {
+      type: "PAGE_RUNTIME_HIGHLIGHT_CANDIDATE",
+      candidateId: "candidate-1",
+    });
+
+    sendToTab.mockResolvedValueOnce({
+      ok: true,
+      data: { status: "cleared" },
+    });
+    expect(
+      await handler(
+        { type: "HIGHLIGHT_PAGE_CANDIDATE", candidateId: null },
+        extensionSender,
+      ),
+    ).toEqual({ ok: true, data: { status: "cleared" } });
+    expect(sendToTab).toHaveBeenCalledWith(12, {
+      type: "PAGE_RUNTIME_HIGHLIGHT_CANDIDATE",
+      candidateId: null,
+    });
+
+    expect(
+      await handler(
+        { type: "HIGHLIGHT_PAGE_CANDIDATE", candidateId: "bad-id" },
+        extensionSender,
+      ),
+    ).toEqual({ ok: false, error: { code: "INVALID_REQUEST" } });
+
+    sendToTab.mockResolvedValueOnce({
+      ok: true,
+      data: { status: "highlighted" },
+    });
+    expect(
+      await handler(
+        {
+          type: "HIGHLIGHT_PAGE_CANDIDATE",
+          candidateId: "candidate-1",
+          persistent: true,
+        },
+        extensionSender,
+      ),
+    ).toEqual({ ok: true, data: { status: "highlighted" } });
+    expect(sendToTab).toHaveBeenLastCalledWith(12, {
+      type: "PAGE_RUNTIME_HIGHLIGHT_CANDIDATE",
+      candidateId: "candidate-1",
+      persistent: true,
+    });
+
+    expect(
+      await handler(
+        {
+          type: "HIGHLIGHT_PAGE_CANDIDATE",
+          candidateId: "candidate-1",
+          persistent: "yes",
+        },
+        extensionSender,
+      ),
+    ).toEqual({ ok: false, error: { code: "INVALID_REQUEST" } });
+
+    sendToTab.mockRejectedValueOnce(new Error("no receiver"));
+    expect(
+      await handler(
+        { type: "HIGHLIGHT_PAGE_CANDIDATE", candidateId: "candidate-2" },
+        extensionSender,
+      ),
+    ).toEqual({
+      ok: false,
+      error: { code: "PAGE_RUNTIME_UNAVAILABLE" },
+    });
+  });
+
   it("returns graceful statuses for picker, undo and summary when runtime is unavailable", async () => {
     const { handler, sendToTab } = makeService();
     sendToTab.mockRejectedValue(new Error("no receiver"));
@@ -607,7 +692,7 @@ describe("extension service", () => {
 
   it("imports valid rules, reports rejected rules and exports re-importable JSON", async () => {
     const builtinRule = rawRule("builtin-rule");
-    const { handler, repository } = makeService({
+    const { handler, repository, sendToTab } = makeService({
       builtinRules: [builtinRule],
     });
 
@@ -637,6 +722,9 @@ describe("extension service", () => {
     const diagnostics = importResponse.ok
       ? (importResponse.data as { diagnostics: unknown[] }).diagnostics
       : [];
+    expect(sendToTab).toHaveBeenCalledWith(12, {
+      type: "PAGE_RUNTIME_REFRESH",
+    });
     expect(diagnostics).toEqual(
       expect.arrayContaining([
         expect.objectContaining({

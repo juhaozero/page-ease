@@ -4,6 +4,7 @@ import { loadRuleRegistry } from "../../rules/registry/rule-registry";
 import type { ExecutionLogEntry } from "../../shared/diagnostics/execution-log";
 import type {
   RuntimeCandidateApplyResult,
+  RuntimeHighlightStatus,
   RuntimePickerStatus,
   RuntimeStopPickerStatus,
   RuntimeSummary,
@@ -21,6 +22,7 @@ import { querySelectorAllSafe } from "../dom/selector-utils";
 import { runRules } from "../engine/run-rules";
 import { executeHideElement } from "../executors/hide-element";
 import type { ActionResult } from "../executors/types";
+import { createCandidateHighlight } from "../highlight/candidate-highlight";
 import {
   createElementPicker,
   type ElementPicker,
@@ -43,6 +45,10 @@ export interface PageRuntimeController {
   stopPicker(): RuntimeStopPickerStatus;
   undoLast(): RuntimeUndoStatus;
   applyCandidate(candidateId: string): RuntimeCandidateApplyResult;
+  highlightCandidate(
+    candidateId: string | null,
+    persistent?: boolean,
+  ): RuntimeHighlightStatus;
   getSummary(): RuntimeSummary;
   destroy(): void;
 }
@@ -56,6 +62,7 @@ export function createPageRuntimeController(
   const undoManager = options.undoManager ?? new UndoManager();
   const now = options.now ?? (() => Date.now());
   const url = options.url ?? document.location.href;
+  const candidateHighlight = createCandidateHighlight(document);
 
   let lastResults: ActionResult[] = [];
   let lastAppliedRuleIds: string[] = [];
@@ -64,6 +71,7 @@ export function createPageRuntimeController(
   let picker: ElementPicker | null = null;
 
   async function loadAndApplyRules(): Promise<RuntimeSummary> {
+    candidateHighlight.clear();
     const settings = await repository.getSettings();
     const location = parsePageUrl(url);
     if (!location) {
@@ -180,6 +188,7 @@ export function createPageRuntimeController(
       return { status: "started" };
     }
 
+    candidateHighlight.clear();
     const location = parsePageUrl(url);
     if (!location) throw new Error("Unsupported page URL.");
 
@@ -213,6 +222,7 @@ export function createPageRuntimeController(
   }
 
   function applyCandidate(candidateId: string): RuntimeCandidateApplyResult {
+    candidateHighlight.clear();
     const index = lastCandidates.findIndex(
       (candidate) => candidate.id === candidateId,
     );
@@ -277,6 +287,37 @@ export function createPageRuntimeController(
     };
   }
 
+  function highlightCandidate(
+    candidateId: string | null,
+    persistent = false,
+  ): RuntimeHighlightStatus {
+    if (candidateId === null) {
+      candidateHighlight.clear();
+      return { status: "cleared" };
+    }
+
+    const candidate = lastCandidates.find((entry) => entry.id === candidateId);
+    if (!candidate || !candidate.element.isConnected) {
+      if (candidate) {
+        lastCandidates = lastCandidates.filter(
+          (entry) => entry.id !== candidateId,
+        );
+      }
+      return { status: "not-found" };
+    }
+
+    const matches = querySelectorAllSafe(document, candidate.selector);
+    if (!matches || matches.length !== 1 || matches[0] !== candidate.element) {
+      lastCandidates = lastCandidates.filter(
+        (entry) => entry.id !== candidateId,
+      );
+      return { status: "not-found" };
+    }
+
+    candidateHighlight.show(candidate.element, { persistent });
+    return { status: "highlighted" };
+  }
+
   function getSummary(): RuntimeSummary {
     return {
       connected: true,
@@ -293,10 +334,7 @@ export function createPageRuntimeController(
         id: candidate.id,
         kind: candidate.kind,
         confidence: candidate.confidence,
-        selector: candidate.selector,
-        matchCount: candidate.matchCount,
         areaRatio: candidate.areaRatio,
-        signals: [...candidate.signals],
         autoEligible: candidate.autoEligible,
       })),
       pickerState: picker?.getState() ?? "idle",
@@ -317,8 +355,10 @@ export function createPageRuntimeController(
     stopPicker,
     undoLast,
     applyCandidate,
+    highlightCandidate,
     getSummary,
     destroy() {
+      candidateHighlight.clear();
       picker?.stop();
       picker = null;
     },

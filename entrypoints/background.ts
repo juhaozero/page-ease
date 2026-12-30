@@ -83,9 +83,21 @@ export default defineBackground(() => {
   browser.permissions.onRemoved.addListener(() => {
     void (async () => {
       try {
-        if (!(await containsAutoRunPermission())) {
-          await repository.updateSettings({ autoModeEnabled: false });
-        }
+        if (await containsAutoRunPermission()) return;
+        await repository.updateSettings({ autoModeEnabled: false });
+        const tabs = await browser.tabs.query({ currentWindow: true });
+        await Promise.all(
+          tabs.map(async (tab) => {
+            if (typeof tab.id !== "number") return;
+            try {
+              await browser.tabs.sendMessage(tab.id, {
+                type: "PAGE_RUNTIME_REFRESH",
+              });
+            } catch {
+              // Tabs without the runtime injected need no refresh.
+            }
+          }),
+        );
       } catch {
         // Storage failures are surfaced on the next settings read.
       }

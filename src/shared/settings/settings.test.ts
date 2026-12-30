@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   DEFAULT_SETTINGS,
+  DEFAULT_SITE_FEATURES,
   isSiteEnabled,
   parseSettings,
   validateSettingsPatch,
@@ -16,6 +17,15 @@ describe("settings schema", () => {
       manualRulesEnabled: false,
       executionLogsEnabled: false,
       language: "system",
+    });
+  });
+
+  it("defaults all per-site feature switches to on", () => {
+    expect(DEFAULT_SITE_FEATURES).toEqual({
+      restoreSelection: true,
+      restoreCopy: true,
+      restoreContextMenu: true,
+      cleanupOverlays: true,
     });
   });
 

@@ -130,12 +130,11 @@ export function createStorageRepository(
     },
 
     async updateSettings(patch) {
-      const { settings, sites } = await read();
+      const { settings } = await read();
       const updated = { ...settings, ...patch };
       await storage.set({
         [STORAGE_KEYS.schemaVersion]: STORAGE_SCHEMA_VERSION,
         [STORAGE_KEYS.settings]: updated,
-        [STORAGE_KEYS.sitePreferences]: sites,
       });
       return updated;
     },
@@ -165,7 +164,6 @@ export function createStorageRepository(
 
       await storage.set({
         [STORAGE_KEYS.schemaVersion]: STORAGE_SCHEMA_VERSION,
-        [STORAGE_KEYS.settings]: settings,
         [STORAGE_KEYS.sitePreferences]: serializeSitePreferences(nextSites),
       });
       return updated;
@@ -282,16 +280,32 @@ function parseSitePreferences(value: unknown): Record<string, SitePreferences> {
             enabled: raw.enabled === true,
             configured: true,
             features: {
-              restoreSelection: features.restoreSelection === true,
-              restoreCopy: features.restoreCopy === true,
-              restoreContextMenu: features.restoreContextMenu === true,
-              cleanupOverlays: features.cleanupOverlays === true,
+              restoreSelection: parseFeature(
+                features.restoreSelection,
+                DEFAULT_SITE_FEATURES.restoreSelection,
+              ),
+              restoreCopy: parseFeature(
+                features.restoreCopy,
+                DEFAULT_SITE_FEATURES.restoreCopy,
+              ),
+              restoreContextMenu: parseFeature(
+                features.restoreContextMenu,
+                DEFAULT_SITE_FEATURES.restoreContextMenu,
+              ),
+              cleanupOverlays: parseFeature(
+                features.cleanupOverlays,
+                DEFAULT_SITE_FEATURES.cleanupOverlays,
+              ),
             },
           },
         ],
       ];
     }),
   );
+}
+
+function parseFeature(value: unknown, fallback: boolean): boolean {
+  return typeof value === "boolean" ? value : fallback;
 }
 
 function areSettingsCanonical(

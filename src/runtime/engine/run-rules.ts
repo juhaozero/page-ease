@@ -105,11 +105,10 @@ export function filterRulesBySettings(
 
     if (entry.source === "user") {
       if (!settings.manualRulesEnabled) continue;
-      gated.push(entry);
+    } else if (!settings.autoRepairEnabled) {
       continue;
     }
 
-    if (!settings.autoRepairEnabled) continue;
     const actions = entry.rule.actions.filter((action) =>
       isActionEnabledForSite(action, sitePreferences),
     );

@@ -1,7 +1,6 @@
 import type {
   DetectionCandidateKind,
   DetectionConfidence,
-  RuntimeCandidateSummary,
 } from "../../shared/messages/runtime-messages";
 import {
   EXTENSION_UI_ATTRIBUTE,
@@ -10,7 +9,15 @@ import {
 } from "../dom/protection";
 import { generateSelector } from "../picker/selector-generator";
 
-export interface DetectedCandidate extends RuntimeCandidateSummary {
+export interface DetectedCandidate {
+  id: string;
+  kind: DetectionCandidateKind;
+  confidence: DetectionConfidence;
+  selector: string;
+  matchCount: number;
+  areaRatio: number;
+  signals: string[];
+  autoEligible: boolean;
   element: Element;
 }
 

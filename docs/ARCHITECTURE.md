@@ -480,7 +480,7 @@ Core 测试不需要启动浏览器或访问 Chrome API。
 Phase 3–6 的实现补充：
 
 - 页面执行器位于 `src/runtime/executors/`，撤销管理器位于 `src/runtime/undo/`，通用干扰检测器位于 `src/runtime/detector/`，Picker 与选择器生成位于 `src/runtime/picker/`，页面运行时控制器位于 `src/runtime/controller/`。
-- 通用干扰检测 Step 1 与自动模式 Step 2 已实现：Popup 打开时本地分析并返回候选；Popup 顶部显式“开启自动模式”从用户点击申请 `http://*/*`、`https://*/*` 的 optional host permission（Options 常规页仅显示状态并引导到弹窗），授权后站点默认生效且可逐站暂停；后台在 `tabs.onUpdated` 完成时注入运行时并激活，仅对高置信度 `blocking-overlay` 自动 `hide-element`（可撤销、可记录日志），中置信度仅提示；在弹窗关闭自动模式或撤销权限时关闭自动模式。规格见 [`DETECTION.md`](DETECTION.md)。
+- 通用干扰检测 Step 1 与自动模式 Step 2 已实现：Popup 打开时本地分析并返回候选；候选卡片支持在网页中高亮并定位对应内容，Popup 不接收也不展示选择器或内部信号标签；Popup 顶部显式“开启自动模式”从用户点击申请 `http://*/*`、`https://*/*` 的 optional host permission（Options 常规页仅显示状态并引导到弹窗），授权后站点默认生效且可逐站暂停；后台在 `tabs.onUpdated` 完成时注入运行时并激活，仅对高置信度 `blocking-overlay` 自动 `hide-element`（可撤销、可记录日志），中置信度仅提示；在弹窗关闭自动模式或撤销权限时关闭自动模式。规格见 [`DETECTION.md`](DETECTION.md)。
 - Popup 与 Options 已统一重设计：共享纸张底色/单一深青绿主色/统一圆角与开关样式；Options 使用分栏导航（常规 / 规则 / 导入导出 / 执行日志 / 版本与数据）。
 - 已确认并实现：规则 `priority` 字段（可选整数、默认 `0`、参与排序和冲突处理）、`maxMatches` 默认 `20`/上限 `100`、`description` 与 `author` 可选、启用状态来源（内置 `ruleOverrides` 覆盖或 `enabledByDefault`；用户 `UserRuleRecord.enabled`）、使用 Zod 做运行时校验、选择器匹配数阈值 20、手动规则匹配当前 host 全路径、默认仅 `activeTab` + 显式可选主机权限模式、项目许可证 MIT。
 - 生产内置规则集为空；远程规则更新未实现，`GET_APP_INFO` 返回更新检查状态 `disabled-pending-source-policy`。

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 
 import { sendExtensionRequest } from "../../src/platform/browser/extension-client";
 import type { ExecutionLogEntry } from "../../src/shared/diagnostics/execution-log";
@@ -32,12 +32,11 @@ import {
   type SettingsPatch,
 } from "../../src/shared/settings/settings";
 
-type SectionId = "general" | "rules" | "transfer" | "logs" | "about";
+type SectionId = "general" | "rules" | "logs" | "about";
 
 const navItems = [
   { id: "general", label: "navGeneral" },
   { id: "rules", label: "navRules" },
-  { id: "transfer", label: "navTransfer" },
   { id: "logs", label: "navLogs" },
   { id: "about", label: "navAbout" },
 ] as const satisfies readonly { id: SectionId; label: MessageKey }[];
@@ -53,6 +52,7 @@ const saving = ref(false);
 const errorMessage = ref<string | null>(null);
 const statusMessage = ref<string | null>(null);
 const activeSection = ref<SectionId>("general");
+const showTransfer = ref(false);
 
 const searchQuery = ref("");
 const siteFilter = ref("");
@@ -70,10 +70,49 @@ const importPreview = ref<ImportPreview | null>(null);
 const importError = ref<string | null>(null);
 const exportText = ref("");
 
+// Editing the pasted text invalidates the previous check result, so the
+// confirm button never imports an older snapshot than what is on screen.
+watch(importText, () => {
+  importPreview.value = null;
+  importError.value = null;
+});
+
 const language = () => settings.value?.language ?? DEFAULT_SETTINGS.language;
 const t = (key: MessageKey) => translate(language(), key);
 const tf = (key: MessageKey, values: Record<string, string | number>) =>
   translateFormat(language(), key, values);
+
+function applyDocumentLanguage() {
+  const doc = globalThis.document;
+  if (!doc) return;
+  const current = language();
+  const systemLocale = globalThis.navigator?.language ?? "en";
+  const resolved =
+    current === "system"
+      ? systemLocale.toLowerCase().startsWith("zh")
+        ? "zh-CN"
+        : "en"
+      : current;
+  doc.documentElement.lang = resolved;
+}
+
+watch(() => settings.value?.language, applyDocumentLanguage, {
+  immediate: true,
+});
+
+function isChinese(): boolean {
+  const value = language();
+  if (value === "zh-CN") return true;
+  if (value === "en") return false;
+  return (
+    typeof globalThis.navigator !== "undefined" &&
+    globalThis.navigator.language.toLowerCase().startsWith("zh")
+  );
+}
+
+function joinList(items: string[]): string {
+  return items.filter(Boolean).join(isChinese() ? "、" : ", ");
+}
 
 const filteredRules = computed(() => {
   const rules = overview.value?.rules ?? [];
@@ -146,6 +185,29 @@ async function loadAll() {
   loading.value = false;
 }
 
+function resetConfirmations() {
+  resetConfirm.value = false;
+  deleteConfirmId.value = null;
+  logsClearConfirm.value = false;
+  clearAllConfirm.value = false;
+}
+
+function selectSection(section: SectionId) {
+  activeSection.value = section;
+  resetConfirmations();
+  if (section !== "rules") showTransfer.value = false;
+}
+
+function showRulesList() {
+  showTransfer.value = false;
+  resetConfirm.value = false;
+}
+
+function showTransferView() {
+  showTransfer.value = true;
+  resetConfirm.value = false;
+}
+
 async function reloadOverview() {
   const response = await sendExtensionRequest({ type: "GET_RULES_OVERVIEW" });
   if (response.ok) overview.value = response.data;
@@ -172,9 +234,39 @@ function showStatus(text: string) {
   statusMessage.value = text;
 }
 
+function settingsPatchFromChanges(
+  current: PageEaseSettings,
+  persisted: PageEaseSettings,
+): SettingsPatch {
+  const patch: SettingsPatch = {};
+  if (current.enabled !== persisted.enabled) patch.enabled = current.enabled;
+  if (current.autoModeEnabled !== persisted.autoModeEnabled) {
+    patch.autoModeEnabled = current.autoModeEnabled;
+  }
+  if (current.autoRepairEnabled !== persisted.autoRepairEnabled) {
+    patch.autoRepairEnabled = current.autoRepairEnabled;
+  }
+  if (current.manualRulesEnabled !== persisted.manualRulesEnabled) {
+    patch.manualRulesEnabled = current.manualRulesEnabled;
+  }
+  if (current.executionLogsEnabled !== persisted.executionLogsEnabled) {
+    patch.executionLogsEnabled = current.executionLogsEnabled;
+  }
+  if (current.language !== persisted.language) {
+    patch.language = current.language;
+  }
+  return patch;
+}
+
 async function saveSettings() {
   if (!settings.value || !persistedSettings.value || saving.value) return;
-  const patch: SettingsPatch = { ...settings.value };
+  // Send only fields changed in this page so values updated elsewhere (for
+  // example enabling auto mode from the Popup) are not overwritten.
+  const patch = settingsPatchFromChanges(
+    settings.value,
+    persistedSettings.value,
+  );
+  if (Object.keys(patch).length === 0) return;
   saving.value = true;
   clearFeedback();
 
@@ -199,16 +291,25 @@ function riskLabel(risk: RiskLevel): string {
   return t("ruleRiskHigh");
 }
 
+function riskBadgeClass(risk: RiskLevel): string {
+  if (risk === "high") return "pe-badge-danger";
+  if (risk === "medium") return "pe-badge-warn";
+  return "";
+}
+
 function formatMatches(rule: ManagedRuleView): string {
-  return rule.matches
-    .map((match) => {
+  return joinList(
+    rule.matches.map((match) => {
       const paths =
         match.paths && match.paths.length > 0
-          ? ` ${match.paths.join(", ")}`
+          ? ` (${match.paths.join(" / ")})`
           : "";
-      return `${match.host}${match.includeSubdomains ? " (+subdomains)" : ""}${paths}`;
-    })
-    .join(" | ");
+      const subdomains = match.includeSubdomains
+        ? ` +${t("matchIncludesSubdomains")}`
+        : "";
+      return `${match.host}${subdomains}${paths}`;
+    }),
+  );
 }
 
 const actionTypeKeys: Record<string, MessageKey> = {
@@ -221,15 +322,13 @@ const actionTypeKeys: Record<string, MessageKey> = {
 };
 
 function formatActions(rule: ManagedRuleView): string {
-  return rule.actions
-    .map((action) => {
+  return joinList(
+    rule.actions.map((action) => {
       const label = actionTypeKey(action.type);
-      const selectorInAction =
-        "selector" in action ? `：${action.selector}` : "";
       const disabled = action.enabled ? "" : t("actionDisabledSuffix");
-      return `${label}${selectorInAction}${disabled}`;
-    })
-    .join("；");
+      return `${label}${disabled}`;
+    }),
+  );
 }
 
 function actionTypeKey(type: string): string {
@@ -238,7 +337,7 @@ function actionTypeKey(type: string): string {
 }
 
 function formatTimestamp(timestamp?: number): string {
-  if (typeof timestamp !== "number") return "—";
+  if (typeof timestamp !== "number") return "-";
   return new Date(timestamp).toLocaleString();
 }
 
@@ -253,7 +352,34 @@ function lastResultFor(ruleId: string): ExecutionLogEntry | null {
 function lastResultText(ruleId: string): string | null {
   const entry = lastResultFor(ruleId);
   if (!entry) return null;
-  return `${logStatusLabel(entry)} · ${translateResultCode(language(), entry.code)}`;
+  const resultText = translateResultCode(language(), entry.code);
+  if (entry.status === "applied") return resultText;
+  return `${logStatusLabel(entry)} · ${resultText}`;
+}
+
+function logRuleLabel(entry: ExecutionLogEntry): string {
+  if (entry.ruleId) {
+    const rule = overview.value?.rules.find((item) => item.id === entry.ruleId);
+    if (rule) return rule.name;
+  }
+  if (entry.actionId?.startsWith("detector-")) {
+    return t("resultSourceDetector");
+  }
+  if (entry.ruleId) return t("resultSourceRule");
+  return t("resultSourceManual");
+}
+
+function logStatusClass(entry: ExecutionLogEntry): string {
+  if (entry.status === "applied") return "pe-badge-success";
+  if (entry.status === "skipped") return "pe-badge-warn";
+  return "pe-badge-danger";
+}
+
+function logTechnicalDetails(entry: ExecutionLogEntry): string {
+  return (
+    [entry.ruleId, entry.actionId, entry.code].filter(Boolean).join(" / ") ||
+    "-"
+  );
 }
 
 function diagnosticLabel(diagnostic: RuleDiagnostic): string {
@@ -502,527 +628,271 @@ function logStatusLabel(entry: ExecutionLogEntry): string {
 </script>
 
 <template>
-  <main class="min-h-screen bg-paper text-ink">
-    <div class="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8">
-      <header class="mb-6 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 class="text-xl font-semibold tracking-tight">PageEase</h1>
-          <p class="mt-1 max-w-2xl text-sm leading-relaxed text-muted">
-            {{ t("optionsSubtitle") }}
-          </p>
+  <main class="pe-options-page">
+    <div class="pe-options-layout">
+      <aside class="pe-sidebar">
+        <div class="pe-sidebar-brand">
+          <div class="pe-brand-name">
+            Page<span class="pe-brand-accent">Ease</span>
+          </div>
+          <div class="pe-brand-tag">{{ t("brandTagline") }}</div>
         </div>
-        <span
-          v-if="appInfo"
-          class="rounded-full border border-line bg-surface px-3 py-1 text-xs text-muted"
-        >
-          {{ t("appVersionLabel") }} {{ appInfo.appVersion }}
-        </span>
-      </header>
+        <nav class="pe-nav" :aria-label="t('settingsTitle')">
+          <button
+            v-for="item in navItems"
+            :key="item.id"
+            class="pe-nav-item"
+            :class="{ active: activeSection === item.id }"
+            type="button"
+            :aria-current="activeSection === item.id ? 'page' : undefined"
+            @click="selectSection(item.id)"
+          >
+            <span>{{ t(item.label) }}</span>
+            <span v-if="item.id === 'rules' && overview" class="pe-nav-count">
+              {{ overview.rules.length }}
+            </span>
+            <span
+              v-else-if="item.id === 'logs' && logs.length > 0"
+              class="pe-nav-count"
+            >
+              {{ logs.length }}
+            </span>
+          </button>
+        </nav>
+        <div v-if="appInfo" class="pe-sidebar-foot">
+          <div>v{{ appInfo.appVersion }}</div>
+          <div>{{ t("localOnlyShort") }}</div>
+        </div>
+      </aside>
 
-      <p
-        v-if="loading"
-        class="rounded-2xl border border-line bg-surface p-5 text-sm text-muted"
-        role="status"
-      >
-        {{ t("loading") }}
-      </p>
-
-      <template v-else-if="settings">
-        <div
-          v-if="errorMessage"
-          class="mb-5 rounded-2xl border border-danger/40 bg-danger-soft px-4 py-3 text-sm text-danger"
-          role="alert"
-        >
+      <div class="pe-options-content">
+        <div v-if="errorMessage" class="pe-toast pe-toast-error" role="alert">
           {{ errorMessage }}
         </div>
         <div
           v-else-if="statusMessage"
-          class="mb-5 rounded-2xl border border-brand/40 bg-success-soft px-4 py-3 text-sm text-success"
+          class="pe-toast pe-toast-success"
           role="status"
         >
           {{ statusMessage }}
         </div>
 
-        <div class="grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
-          <nav
-            class="lg:sticky lg:top-6 lg:self-start"
-            :aria-label="t('settingsTitle')"
+        <p v-if="loading" class="pe-card pe-loading" role="status">
+          {{ t("loading") }}
+        </p>
+
+        <template v-else-if="settings">
+          <!-- General -->
+          <section
+            v-if="activeSection === 'general'"
+            aria-labelledby="general-heading"
           >
-            <div
-              class="flex gap-1 overflow-x-auto rounded-2xl border border-line bg-surface p-1.5 lg:flex-col"
-            >
-              <button
-                v-for="item in navItems"
-                :key="item.id"
-                :class="[
-                  'flex shrink-0 items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
-                  activeSection === item.id
-                    ? 'bg-brand-soft text-brand-strong'
-                    : 'text-muted hover:bg-paper hover:text-ink',
-                ]"
-                type="button"
-                :aria-current="activeSection === item.id ? 'page' : undefined"
-                @click="activeSection = item.id"
-              >
-                <span>{{ t(item.label) }}</span>
-                <span
-                  v-if="item.id === 'rules' && overview"
-                  class="rounded-full bg-paper px-2 py-0.5 text-[11px] font-normal text-muted"
-                >
-                  {{ overview.rules.length }}
-                </span>
-                <span
-                  v-else-if="item.id === 'logs' && logs.length > 0"
-                  class="rounded-full bg-paper px-2 py-0.5 text-[11px] font-normal text-muted"
-                >
-                  {{ logs.length }}
-                </span>
-              </button>
-            </div>
-          </nav>
-
-          <div class="min-w-0 space-y-5">
-            <!-- General -->
-            <section
-              v-if="activeSection === 'general'"
-              class="space-y-5"
-              aria-labelledby="general-heading"
-            >
+            <header class="pe-page-head">
               <div>
-                <h2 id="general-heading" class="text-lg font-semibold">
+                <h1 id="general-heading" class="pe-page-title">
                   {{ t("sectionGeneralTitle") }}
-                </h2>
-                <p class="mt-1 text-sm leading-relaxed text-muted">
-                  {{ t("sectionGeneralDesc") }}
-                </p>
+                </h1>
+                <p class="pe-page-desc">{{ t("sectionGeneralDesc") }}</p>
               </div>
+            </header>
 
-              <div class="rounded-2xl border border-line bg-brand-soft p-4">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <h3 class="text-sm font-semibold">{{ t("autoMode") }}</h3>
-                  <span
-                    :class="[
-                      'rounded-full px-2.5 py-1 text-xs font-medium',
-                      settings.autoModeEnabled
-                        ? 'bg-success-soft text-success'
-                        : 'bg-warn-soft text-warn',
-                    ]"
-                  >
-                    {{
-                      settings.autoModeEnabled
-                        ? t("autoModeOptionsStateOn")
-                        : t("autoModeOptionsStateOff")
-                    }}
-                  </span>
-                </div>
-                <p class="mt-2 text-xs leading-relaxed text-muted">
-                  {{ t("autoModeOptionsNote") }}
-                </p>
-              </div>
-
-              <div class="rounded-2xl border border-line bg-surface">
-                <div class="border-b border-line px-5 py-3">
-                  <h3 class="text-sm font-semibold">{{ t("runModeTitle") }}</h3>
-                </div>
-                <div class="divide-y divide-line">
-                  <label
-                    class="flex cursor-pointer items-start justify-between gap-5 p-5"
-                  >
-                    <span class="min-w-0">
-                      <span class="block text-sm font-medium">
-                        {{ t("globalEnabled") }}
-                      </span>
-                      <span
-                        class="mt-1 block text-xs leading-relaxed text-muted"
-                      >
-                        {{ t("settingGlobalDesc") }}
-                      </span>
-                    </span>
-                    <input
-                      v-model="settings.enabled"
-                      class="pe-switch mt-0.5"
-                      type="checkbox"
-                      :disabled="saving"
-                      @change="saveSettings"
-                    />
-                  </label>
-                  <label
-                    class="flex cursor-pointer items-start justify-between gap-5 p-5"
-                  >
-                    <span class="min-w-0">
-                      <span class="block text-sm font-medium">
-                        {{ t("autoRepair") }}
-                      </span>
-                      <span
-                        class="mt-1 block text-xs leading-relaxed text-muted"
-                      >
-                        {{ t("settingAutoRepairDesc") }}
-                      </span>
-                    </span>
-                    <input
-                      v-model="settings.autoRepairEnabled"
-                      class="pe-switch mt-0.5"
-                      type="checkbox"
-                      :disabled="saving"
-                      @change="saveSettings"
-                    />
-                  </label>
-                  <label
-                    class="flex cursor-pointer items-start justify-between gap-5 p-5"
-                  >
-                    <span class="min-w-0">
-                      <span class="block text-sm font-medium">
-                        {{ t("manualRules") }}
-                      </span>
-                      <span
-                        class="mt-1 block text-xs leading-relaxed text-muted"
-                      >
-                        {{ t("settingManualDesc") }}
-                      </span>
-                    </span>
-                    <input
-                      v-model="settings.manualRulesEnabled"
-                      class="pe-switch mt-0.5"
-                      type="checkbox"
-                      :disabled="saving"
-                      @change="saveSettings"
-                    />
-                  </label>
-                  <div
-                    class="flex flex-wrap items-center justify-between gap-4 p-5"
-                  >
-                    <div class="min-w-0">
-                      <label
-                        class="block text-sm font-medium"
-                        for="language-select"
-                      >
-                        {{ t("language") }}
-                      </label>
-                      <p class="mt-1 text-xs leading-relaxed text-muted">
-                        {{ t("settingLanguageDesc") }}
-                      </p>
-                    </div>
-                    <div class="w-44 shrink-0">
-                      <select
-                        id="language-select"
-                        v-model="settings.language"
-                        class="pe-input"
-                        :disabled="saving"
-                        @change="saveSettings"
-                      >
-                        <option value="system">
-                          {{ t("languageSystem") }}
-                        </option>
-                        <option value="en">{{ t("languageEnglish") }}</option>
-                        <option value="zh-CN">
-                          {{ t("languageChinese") }}
-                        </option>
-                      </select>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            <!-- Rules -->
             <section
-              v-else-if="activeSection === 'rules'"
-              class="space-y-4"
-              aria-labelledby="rules-heading"
+              class="pe-status-card"
+              :class="{ 'is-on': settings.autoModeEnabled }"
             >
-              <div class="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h2 id="rules-heading" class="text-lg font-semibold">
-                    {{ t("rulesTitle") }}
-                  </h2>
-                  <p class="mt-1 max-w-2xl text-sm leading-relaxed text-muted">
-                    {{ t("rulesNote") }}
-                  </p>
-                </div>
-                <button
-                  class="rounded-xl border border-line-strong bg-surface px-3 py-2 text-sm font-medium transition-colors hover:bg-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-                  type="button"
-                  @click="resetBuiltinRules"
+              <div class="pe-status-card-head">
+                <span
+                  class="pe-status-dot"
+                  :class="{ off: !settings.autoModeEnabled }"
+                  aria-hidden="true"
+                ></span>
+                <h2 class="pe-status-card-title">{{ t("autoMode") }}</h2>
+                <span
+                  class="pe-badge"
+                  :class="
+                    settings.autoModeEnabled
+                      ? 'pe-badge-brand'
+                      : 'pe-badge-warn'
+                  "
                 >
                   {{
-                    resetConfirm ? t("ruleResetConfirm") : t("ruleResetBuiltin")
+                    settings.autoModeEnabled
+                      ? t("autoModeOptionsStateOn")
+                      : t("autoModeOptionsStateOff")
                   }}
-                </button>
+                </span>
               </div>
-
-              <div
-                v-if="overview"
-                class="rounded-2xl border border-line bg-surface p-4 sm:p-5"
-              >
-                <div
-                  class="grid gap-3 md:grid-cols-[minmax(0,1fr)_180px_180px]"
-                >
-                  <label class="block">
-                    <span class="text-xs font-medium text-muted">
-                      {{ t("filterSearchLabel") }}
-                    </span>
-                    <input
-                      v-model="searchQuery"
-                      class="pe-input mt-1"
-                      type="search"
-                      :placeholder="t('searchRulesPlaceholder')"
-                    />
-                  </label>
-                  <label class="block">
-                    <span class="text-xs font-medium text-muted">
-                      {{ t("filterSiteLabel") }}
-                    </span>
-                    <input
-                      v-model="siteFilter"
-                      class="pe-input mt-1"
-                      type="text"
-                      :placeholder="t('filterBySitePlaceholder')"
-                    />
-                  </label>
-                  <label class="block">
-                    <span class="text-xs font-medium text-muted">
-                      {{ t("sourceFilterLabel") }}
-                    </span>
-                    <select v-model="sourceFilter" class="pe-input mt-1">
-                      <option value="all">{{ t("sourceAll") }}</option>
-                      <option value="builtin">{{ t("sourceBuiltin") }}</option>
-                      <option value="user">{{ t("sourceUser") }}</option>
-                    </select>
-                  </label>
-                </div>
-                <p class="mt-3 text-xs text-muted">
-                  {{
-                    tf("rulesCount", {
-                      shown: filteredRules.length,
-                      total: overview.rules.length,
-                    })
-                  }}
-                </p>
-              </div>
-
-              <div
-                v-if="overview && overview.diagnostics.length === 0"
-                class="rounded-xl border border-line bg-success-soft px-4 py-3 text-xs text-success"
-              >
-                {{ t("ruleDiagnosticsOk") }}
-              </div>
-              <div
-                v-else-if="overview"
-                class="rounded-2xl border border-line bg-warn-soft p-4 text-sm"
-              >
-                <h3 class="font-medium text-warn">
-                  {{ t("ruleDiagnosticsTitle") }}
-                </h3>
-                <p class="mt-1 text-xs leading-relaxed text-warn">
-                  {{ t("ruleDiagnosticsProblem") }}
-                </p>
-                <details class="mt-2">
-                  <summary
-                    class="cursor-pointer text-xs font-medium text-warn focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-                  >
-                    {{ t("ruleDiagnosticsDetails") }}
-                  </summary>
-                  <ul
-                    class="mt-2 space-y-1 break-all font-mono text-xs text-warn"
-                  >
-                    <li
-                      v-for="(diagnostic, index) in overview.diagnostics"
-                      :key="`${diagnostic.code}-${index}`"
-                    >
-                      {{ diagnosticLabel(diagnostic) }}
-                    </li>
-                  </ul>
-                </details>
-              </div>
-
-              <p
-                v-if="filteredRules.length === 0"
-                class="rounded-2xl border border-dashed border-line-strong bg-surface p-6 text-center text-sm text-muted"
-              >
-                {{ t("noRules") }}
+              <p class="pe-status-card-desc">
+                {{ t("autoModeOptionsDesc") }}
               </p>
-              <ul v-else class="space-y-3">
-                <li
-                  v-for="rule in filteredRules"
-                  :key="rule.id"
-                  class="rounded-2xl border border-line bg-surface p-4 sm:p-5"
-                >
-                  <div class="flex flex-wrap items-start justify-between gap-3">
-                    <div class="min-w-0">
-                      <div class="flex flex-wrap items-center gap-2">
-                        <h3 class="text-sm font-semibold">{{ rule.name }}</h3>
-                        <span
-                          class="rounded-full bg-paper px-2.5 py-0.5 text-[11px] font-medium text-muted"
-                        >
-                          {{
-                            rule.source === "builtin"
-                              ? t("sourceBuiltin")
-                              : t("sourceUser")
-                          }}
-                        </span>
-                        <span
-                          class="rounded-full bg-paper px-2.5 py-0.5 text-[11px] text-muted"
-                        >
-                          {{ t("ruleRiskLabel") }}
-                          {{ riskLabel(rule.riskLevel) }}
-                        </span>
-                      </div>
-                      <p class="mt-1 break-all text-xs text-muted">
-                        {{ rule.id }} · {{ t("ruleVersionLabel") }}
-                        {{ rule.version }}
-                      </p>
-                    </div>
-                    <label
-                      class="flex cursor-pointer items-center gap-2 text-xs text-muted"
-                    >
-                      <span>{{ t("ruleEnabledLabel") }}</span>
-                      <input
-                        class="pe-switch"
-                        type="checkbox"
-                        :checked="rule.enabled"
-                        @change="toggleRule(rule, $event)"
-                      />
-                    </label>
-                  </div>
-
-                  <dl
-                    class="mt-4 grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[88px_minmax(0,1fr)]"
-                  >
-                    <dt class="text-xs text-muted sm:pt-0.5">
-                      {{ t("ruleMatchesLabel") }}
-                    </dt>
-                    <dd class="break-all font-mono text-xs">
-                      {{ formatMatches(rule) }}
-                    </dd>
-                    <dt class="text-xs text-muted sm:pt-0.5">
-                      {{ t("ruleActionsLabel") }}
-                    </dt>
-                    <dd class="break-all font-mono text-xs">
-                      {{ formatActions(rule) }}
-                    </dd>
-                    <template v-if="rule.source === 'user'">
-                      <dt class="text-xs text-muted sm:pt-0.5">
-                        {{ t("ruleUpdatedLabel") }}
-                      </dt>
-                      <dd class="text-xs">
-                        {{ formatTimestamp(rule.updatedAt) }}
-                      </dd>
-                    </template>
-                    <template v-if="lastResultText(rule.id)">
-                      <dt class="text-xs text-muted sm:pt-0.5">
-                        {{ t("ruleResultsTitle") }}
-                      </dt>
-                      <dd class="text-xs">{{ lastResultText(rule.id) }}</dd>
-                    </template>
-                  </dl>
-
-                  <div
-                    v-if="rule.source === 'user'"
-                    class="mt-4 flex flex-wrap gap-2"
-                  >
-                    <button
-                      class="rounded-xl border border-line-strong px-3 py-1.5 text-xs font-medium transition-colors hover:bg-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-                      type="button"
-                      @click="startEdit(rule)"
-                    >
-                      {{ t("ruleEdit") }}
-                    </button>
-                    <button
-                      class="rounded-xl border border-danger/40 px-3 py-1.5 text-xs font-medium text-danger transition-colors hover:bg-danger-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-                      type="button"
-                      @click="deleteRule(rule)"
-                    >
-                      {{
-                        deleteConfirmId === rule.id
-                          ? t("ruleDeleteConfirm")
-                          : t("ruleDelete")
-                      }}
-                    </button>
-                  </div>
-
-                  <div
-                    v-if="editRuleId === rule.id"
-                    class="mt-4 space-y-2 rounded-xl border border-line bg-paper p-3"
-                  >
-                    <label
-                      class="block text-xs font-medium"
-                      :for="`edit-${rule.id}`"
-                    >
-                      {{ t("ruleJsonLabel") }}
-                    </label>
-                    <textarea
-                      :id="`edit-${rule.id}`"
-                      v-model="editRuleText"
-                      class="pe-input h-56 font-mono text-xs"
-                      spellcheck="false"
-                    />
-                    <p class="text-xs text-muted">{{ t("ruleEditHint") }}</p>
-                    <div class="flex gap-2">
-                      <button
-                        class="rounded-xl bg-brand px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-brand-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-                        type="button"
-                        @click="saveEdit(rule)"
-                      >
-                        {{ t("ruleSave") }}
-                      </button>
-                      <button
-                        class="rounded-xl border border-line-strong px-3 py-1.5 text-xs font-medium transition-colors hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-                        type="button"
-                        @click="cancelEdit"
-                      >
-                        {{ t("ruleCancel") }}
-                      </button>
-                    </div>
-                  </div>
-                </li>
-              </ul>
             </section>
 
-            <!-- Transfer -->
-            <section
-              v-else-if="activeSection === 'transfer'"
-              class="space-y-4"
-              aria-labelledby="transfer-heading"
-            >
+            <div class="pe-group">
+              <h2 class="pe-group-label">{{ t("runModeTitle") }}</h2>
+              <label class="pe-row pe-row-master pe-row-clickable">
+                <span class="pe-row-copy">
+                  <span class="pe-row-title">{{ t("globalEnabled") }}</span>
+                  <span class="pe-row-desc">{{ t("settingGlobalDesc") }}</span>
+                </span>
+                <input
+                  v-model="settings.enabled"
+                  class="pe-switch"
+                  type="checkbox"
+                  :disabled="saving"
+                  @change="saveSettings"
+                />
+              </label>
+              <div class="pe-dependency-list">
+                <label class="pe-row pe-row-clickable">
+                  <span class="pe-row-copy">
+                    <span class="pe-row-title">{{ t("autoRepair") }}</span>
+                    <span class="pe-row-desc">
+                      {{ t("settingAutoRepairDesc") }}
+                    </span>
+                  </span>
+                  <input
+                    v-model="settings.autoRepairEnabled"
+                    class="pe-switch"
+                    type="checkbox"
+                    :disabled="saving"
+                    @change="saveSettings"
+                  />
+                </label>
+                <label class="pe-row pe-row-clickable">
+                  <span class="pe-row-copy">
+                    <span class="pe-row-title">{{ t("manualRules") }}</span>
+                    <span class="pe-row-desc">
+                      {{ t("settingManualDesc") }}
+                    </span>
+                  </span>
+                  <input
+                    v-model="settings.manualRulesEnabled"
+                    class="pe-switch"
+                    type="checkbox"
+                    :disabled="saving"
+                    @change="saveSettings"
+                  />
+                </label>
+              </div>
+            </div>
+
+            <div class="pe-group">
+              <div class="pe-row">
+                <div class="pe-row-copy">
+                  <label class="pe-row-title" for="language-select">
+                    {{ t("language") }}
+                  </label>
+                  <p class="pe-row-desc">{{ t("settingLanguageDesc") }}</p>
+                </div>
+                <select
+                  id="language-select"
+                  v-model="settings.language"
+                  class="pe-input pe-select"
+                  :disabled="saving"
+                  @change="saveSettings"
+                >
+                  <option value="system">{{ t("languageSystem") }}</option>
+                  <option value="en">{{ t("languageEnglish") }}</option>
+                  <option value="zh-CN">{{ t("languageChinese") }}</option>
+                </select>
+              </div>
+            </div>
+          </section>
+
+          <!-- Rules -->
+          <section
+            v-else-if="activeSection === 'rules'"
+            aria-labelledby="rules-heading"
+          >
+            <header class="pe-page-head pe-page-head-row">
               <div>
-                <h2 id="transfer-heading" class="text-lg font-semibold">
-                  {{ t("transferTitle") }}
-                </h2>
-                <p class="mt-1 max-w-2xl text-sm leading-relaxed text-muted">
-                  {{ t("transferIntro") }}
+                <h1 id="rules-heading" class="pe-page-title">
+                  {{ t("rulesTitle") }}
+                </h1>
+                <p class="pe-page-desc pe-rules-note">
+                  {{ t("rulesNote") }}
                 </p>
               </div>
-
-              <div class="grid gap-4 xl:grid-cols-2">
-                <div
-                  class="space-y-3 rounded-2xl border border-line bg-surface p-5"
-                >
-                  <h3 class="text-sm font-semibold">{{ t("importTitle") }}</h3>
-                  <p class="text-xs leading-relaxed text-muted">
-                    {{ t("importHint") }}
-                  </p>
-                  <label
-                    class="block text-xs font-medium"
-                    for="import-rules-json"
+              <div class="pe-head-actions">
+                <div class="pe-view-tabs">
+                  <button
+                    class="pe-tab"
+                    :class="{ active: !showTransfer }"
+                    type="button"
+                    :aria-pressed="!showTransfer"
+                    @click="showRulesList"
                   >
+                    {{ t("navRules") }}
+                  </button>
+                  <button
+                    class="pe-tab"
+                    :class="{ active: showTransfer }"
+                    type="button"
+                    :aria-pressed="showTransfer"
+                    @click="showTransferView"
+                  >
+                    {{ t("navTransfer") }}
+                  </button>
+                </div>
+                <template v-if="!showTransfer">
+                  <div v-if="resetConfirm" class="pe-confirm-actions">
+                    <button
+                      class="pe-btn pe-btn-danger"
+                      type="button"
+                      @click="resetBuiltinRules"
+                    >
+                      {{ t("ruleResetConfirm") }}
+                    </button>
+                    <button
+                      class="pe-btn pe-btn-secondary"
+                      type="button"
+                      @click="resetConfirm = false"
+                    >
+                      {{ t("ruleCancel") }}
+                    </button>
+                  </div>
+                  <button
+                    v-else
+                    class="pe-btn pe-btn-secondary"
+                    type="button"
+                    @click="resetBuiltinRules"
+                  >
+                    {{ t("ruleResetBuiltin") }}
+                  </button>
+                </template>
+              </div>
+            </header>
+
+            <section
+              v-if="showTransfer"
+              class="pe-group pe-transfer-panel"
+              :aria-label="t('transferTitle')"
+            >
+              <p class="pe-transfer-intro">{{ t("transferIntro") }}</p>
+              <div class="pe-transfer-grid">
+                <div class="pe-transfer-col">
+                  <h3 class="pe-transfer-title">{{ t("importTitle") }}</h3>
+                  <p class="pe-hint">{{ t("importHint") }}</p>
+                  <label class="pe-field-label" for="import-rules-json">
                     {{ t("importJsonLabel") }}
                   </label>
                   <textarea
                     id="import-rules-json"
                     v-model="importText"
-                    class="pe-input h-40 font-mono text-xs"
+                    class="pe-input pe-textarea"
+                    rows="7"
                     spellcheck="false"
-                  />
-                  <div class="flex flex-wrap gap-2">
+                  ></textarea>
+                  <div class="pe-btn-row">
                     <button
-                      class="rounded-xl border border-line-strong px-3 py-2 text-sm font-medium transition-colors hover:bg-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                      class="pe-btn pe-btn-secondary"
                       type="button"
                       @click="validateImport"
                     >
                       {{ t("importValidate") }}
                     </button>
                     <button
-                      class="rounded-xl bg-brand px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-brand-strong disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                      class="pe-btn pe-btn-primary"
                       type="button"
                       :disabled="
                         !importPreview || importPreview.rules.length === 0
@@ -1032,17 +902,10 @@ function logStatusLabel(entry: ExecutionLogEntry): string {
                       {{ t("importConfirm") }}
                     </button>
                   </div>
-                  <p
-                    v-if="importError"
-                    class="text-sm text-danger"
-                    role="alert"
-                  >
+                  <p v-if="importError" class="pe-error-text" role="alert">
                     {{ importError }}
                   </p>
-                  <div
-                    v-if="importPreview"
-                    class="space-y-1.5 rounded-xl border border-line bg-paper p-3 text-sm"
-                  >
+                  <div v-if="importPreview" class="pe-preview-box">
                     <p>
                       {{
                         tf("importPreviewValid", {
@@ -1050,17 +913,14 @@ function logStatusLabel(entry: ExecutionLogEntry): string {
                         })
                       }}
                     </p>
-                    <p v-if="importPreview.rejectedCount > 0" class="text-warn">
+                    <p v-if="importPreview.rejectedCount > 0" class="warn">
                       {{
                         tf("importPreviewInvalid", {
                           count: importPreview.rejectedCount,
                         })
                       }}
                     </p>
-                    <p
-                      v-if="importPreview.riskWarningCount > 0"
-                      class="text-warn"
-                    >
+                    <p v-if="importPreview.riskWarningCount > 0" class="warn">
                       {{
                         tf("importPreviewRisk", {
                           count: importPreview.riskWarningCount,
@@ -1069,16 +929,10 @@ function logStatusLabel(entry: ExecutionLogEntry): string {
                     </p>
                     <details
                       v-if="importPreview.diagnostics.length > 0"
-                      class="pt-1"
+                      class="pe-preview-diagnostics pe-details"
                     >
-                      <summary
-                        class="cursor-pointer text-xs font-medium text-danger focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-                      >
-                        {{ t("ruleDiagnosticsDetails") }}
-                      </summary>
-                      <ul
-                        class="mt-2 space-y-1 break-all font-mono text-xs text-danger"
-                      >
+                      <summary>{{ t("ruleDiagnosticsDetails") }}</summary>
+                      <ul class="pe-diagnostics-list">
                         <li
                           v-for="(
                             diagnostic, index
@@ -1092,162 +946,394 @@ function logStatusLabel(entry: ExecutionLogEntry): string {
                   </div>
                 </div>
 
-                <div
-                  class="space-y-3 rounded-2xl border border-line bg-surface p-5"
-                >
-                  <h3 class="text-sm font-semibold">{{ t("exportTitle") }}</h3>
-                  <p class="text-xs leading-relaxed text-muted">
-                    {{ t("exportHint") }}
-                  </p>
-                  <button
-                    class="rounded-xl border border-line-strong px-3 py-2 text-sm font-medium transition-colors hover:bg-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-                    type="button"
-                    @click="exportRules"
-                  >
-                    {{ t("exportAction") }}
-                  </button>
-                  <label
-                    class="block text-xs font-medium"
-                    for="export-rules-json"
-                  >
+                <div class="pe-transfer-col">
+                  <h3 class="pe-transfer-title">{{ t("exportTitle") }}</h3>
+                  <p class="pe-hint">{{ t("exportHint") }}</p>
+                  <div class="pe-btn-row">
+                    <button
+                      class="pe-btn pe-btn-secondary"
+                      type="button"
+                      @click="exportRules"
+                    >
+                      {{ t("exportAction") }}
+                    </button>
+                  </div>
+                  <label class="pe-field-label" for="export-rules-json">
                     {{ t("ruleJsonLabel") }}
                   </label>
                   <textarea
                     id="export-rules-json"
                     v-model="exportText"
-                    class="pe-input h-40 font-mono text-xs"
+                    class="pe-input pe-textarea"
+                    rows="7"
                     readonly
                     spellcheck="false"
-                  />
+                  ></textarea>
                 </div>
               </div>
             </section>
 
-            <!-- Logs -->
-            <section
-              v-else-if="activeSection === 'logs'"
-              class="space-y-4"
-              aria-labelledby="logs-heading"
-            >
-              <div>
-                <h2 id="logs-heading" class="text-lg font-semibold">
-                  {{ t("logsTitle") }}
-                </h2>
-                <p class="mt-1 max-w-2xl text-sm leading-relaxed text-muted">
-                  {{ t("logsHint") }}
+            <template v-else>
+              <div v-if="overview" class="pe-card pe-toolbar">
+                <div class="pe-toolbar-grid">
+                  <label>
+                    <span class="pe-field-label">
+                      {{ t("filterSearchLabel") }}
+                    </span>
+                    <input
+                      v-model="searchQuery"
+                      class="pe-input"
+                      type="search"
+                      :placeholder="t('searchRulesPlaceholder')"
+                    />
+                  </label>
+                  <label>
+                    <span class="pe-field-label">
+                      {{ t("filterSiteLabel") }}
+                    </span>
+                    <input
+                      v-model="siteFilter"
+                      class="pe-input"
+                      type="text"
+                      :placeholder="t('filterBySitePlaceholder')"
+                    />
+                  </label>
+                  <label>
+                    <span class="pe-field-label">
+                      {{ t("sourceFilterLabel") }}
+                    </span>
+                    <select v-model="sourceFilter" class="pe-input">
+                      <option value="all">{{ t("sourceAll") }}</option>
+                      <option value="builtin">{{ t("sourceBuiltin") }}</option>
+                      <option value="user">{{ t("sourceUser") }}</option>
+                    </select>
+                  </label>
+                </div>
+                <p class="pe-toolbar-count">
+                  {{
+                    tf("rulesCount", {
+                      shown: filteredRules.length,
+                      total: overview.rules.length,
+                    })
+                  }}
                 </p>
               </div>
 
-              <label
-                class="flex cursor-pointer items-start justify-between gap-5 rounded-2xl border border-line bg-surface p-5"
+              <div
+                v-if="overview && overview.diagnostics.length > 0"
+                class="pe-alert-warn"
               >
-                <span class="min-w-0">
-                  <span class="block text-sm font-medium">
-                    {{ t("logsEnabled") }}
-                  </span>
-                  <span class="mt-1 block text-xs leading-relaxed text-muted">
-                    {{ t("logsHint") }}
-                  </span>
+                <h2 class="pe-alert-title">{{ t("ruleDiagnosticsTitle") }}</h2>
+                <p class="pe-alert-copy">{{ t("ruleDiagnosticsProblem") }}</p>
+                <details class="pe-diagnostics-details pe-details">
+                  <summary>{{ t("ruleDiagnosticsDetails") }}</summary>
+                  <ul class="pe-diagnostics-list">
+                    <li
+                      v-for="(diagnostic, index) in overview.diagnostics"
+                      :key="`${diagnostic.code}-${index}`"
+                    >
+                      {{ diagnosticLabel(diagnostic) }}
+                    </li>
+                  </ul>
+                </details>
+              </div>
+
+              <p v-if="filteredRules.length === 0" class="pe-empty">
+                {{ t("noRules") }}
+              </p>
+              <ul v-else class="pe-rules-list">
+                <li
+                  v-for="rule in filteredRules"
+                  :key="rule.id"
+                  class="pe-card pe-rule-card"
+                >
+                  <div class="pe-rule-top">
+                    <div class="pe-rule-heading">
+                      <h2 class="pe-rule-name">{{ rule.name }}</h2>
+                      <span class="pe-badge pe-badge-brand">
+                        {{
+                          rule.source === "builtin"
+                            ? t("sourceBuiltin")
+                            : t("sourceUser")
+                        }}
+                      </span>
+                      <span
+                        class="pe-badge"
+                        :class="riskBadgeClass(rule.riskLevel)"
+                      >
+                        {{ t("ruleRiskLabel") }} {{ riskLabel(rule.riskLevel) }}
+                      </span>
+                    </div>
+                    <label class="pe-rule-toggle">
+                      <span>{{ t("ruleEnabledLabel") }}</span>
+                      <input
+                        class="pe-switch"
+                        type="checkbox"
+                        :checked="rule.enabled"
+                        @change="toggleRule(rule, $event)"
+                      />
+                    </label>
+                  </div>
+
+                  <dl class="pe-rule-meta">
+                    <dt>{{ t("ruleMatchesLabel") }}</dt>
+                    <dd>{{ formatMatches(rule) }}</dd>
+                    <dt>{{ t("ruleActionsLabel") }}</dt>
+                    <dd>{{ formatActions(rule) }}</dd>
+                    <template v-if="rule.source === 'user'">
+                      <dt>{{ t("ruleUpdatedLabel") }}</dt>
+                      <dd>{{ formatTimestamp(rule.updatedAt) }}</dd>
+                    </template>
+                    <template v-if="lastResultText(rule.id)">
+                      <dt>{{ t("ruleResultsTitle") }}</dt>
+                      <dd>{{ lastResultText(rule.id) }}</dd>
+                    </template>
+                  </dl>
+
+                  <div v-if="rule.source === 'user'" class="pe-rule-actions">
+                    <button
+                      class="pe-btn pe-btn-secondary pe-btn-sm"
+                      type="button"
+                      @click="startEdit(rule)"
+                    >
+                      {{ t("ruleEdit") }}
+                    </button>
+                    <div
+                      v-if="deleteConfirmId === rule.id"
+                      class="pe-confirm-actions"
+                    >
+                      <button
+                        class="pe-btn pe-btn-danger pe-btn-sm"
+                        type="button"
+                        @click="deleteRule(rule)"
+                      >
+                        {{ t("ruleDeleteConfirm") }}
+                      </button>
+                      <button
+                        class="pe-btn pe-btn-secondary pe-btn-sm"
+                        type="button"
+                        @click="deleteConfirmId = null"
+                      >
+                        {{ t("ruleCancel") }}
+                      </button>
+                    </div>
+                    <button
+                      v-else
+                      class="pe-btn pe-btn-danger-ghost pe-btn-sm"
+                      type="button"
+                      @click="deleteRule(rule)"
+                    >
+                      {{ t("ruleDelete") }}
+                    </button>
+                  </div>
+
+                  <div v-if="editRuleId === rule.id" class="pe-edit-panel">
+                    <div class="pe-edit-head">
+                      <h3 class="pe-edit-title">{{ t("ruleEdit") }}</h3>
+                      <span class="pe-edit-rule-name">{{ rule.name }}</span>
+                    </div>
+                    <label class="pe-field-label" :for="`edit-${rule.id}`">
+                      {{ t("ruleJsonLabel") }}
+                    </label>
+                    <textarea
+                      :id="`edit-${rule.id}`"
+                      v-model="editRuleText"
+                      class="pe-input pe-textarea"
+                      rows="8"
+                      spellcheck="false"
+                    ></textarea>
+                    <p class="pe-edit-hint">{{ t("ruleEditHint") }}</p>
+                    <div class="pe-edit-actions">
+                      <button
+                        class="pe-btn pe-btn-primary pe-btn-sm"
+                        type="button"
+                        @click="saveEdit(rule)"
+                      >
+                        {{ t("ruleSave") }}
+                      </button>
+                      <button
+                        class="pe-btn pe-btn-secondary pe-btn-sm"
+                        type="button"
+                        @click="cancelEdit"
+                      >
+                        {{ t("ruleCancel") }}
+                      </button>
+                    </div>
+                  </div>
+                </li>
+              </ul>
+            </template>
+          </section>
+
+          <!-- Logs -->
+          <section
+            v-else-if="activeSection === 'logs'"
+            aria-labelledby="logs-heading"
+          >
+            <header class="pe-page-head">
+              <div>
+                <h1 id="logs-heading" class="pe-page-title">
+                  {{ t("logsTitle") }}
+                </h1>
+                <p class="pe-page-desc">{{ t("logsHint") }}</p>
+              </div>
+            </header>
+
+            <div class="pe-group">
+              <label class="pe-row pe-row-clickable">
+                <span class="pe-row-copy">
+                  <span class="pe-row-title">{{ t("logsEnabled") }}</span>
                 </span>
                 <input
                   v-model="settings.executionLogsEnabled"
-                  class="pe-switch mt-0.5"
+                  class="pe-switch"
                   type="checkbox"
                   :disabled="saving"
                   @change="saveSettings"
                 />
               </label>
+            </div>
 
-              <div class="rounded-2xl border border-line bg-surface p-4 sm:p-5">
-                <p v-if="logs.length === 0" class="text-sm text-muted">
-                  {{ t("logsEmpty") }}
-                </p>
-                <ul
-                  v-else
-                  class="max-h-96 space-y-1 overflow-auto rounded-xl border border-line bg-paper p-3 font-mono text-xs"
-                >
-                  <li
-                    v-for="(entry, index) in reversedLogs"
-                    :key="`${entry.timestamp}-${index}`"
-                    class="break-all py-1"
+            <div class="pe-card pe-logs-card">
+              <div class="pe-logs-head">
+                <span class="pe-logs-count">
+                  {{ tf("quickLogsMeta", { count: logs.length }) }}
+                </span>
+                <div v-if="logsClearConfirm" class="pe-confirm-actions">
+                  <button
+                    class="pe-btn pe-btn-danger pe-btn-sm"
+                    type="button"
+                    @click="clearLogs"
                   >
-                    {{ new Date(entry.timestamp).toLocaleString() }} ·
-                    {{ entry.host }} · {{ entry.ruleId ?? "—" }}/{{
-                      entry.actionId ?? "—"
-                    }}
-                    · {{ logStatusLabel(entry) }} ·
-                    {{ translateResultCode(language(), entry.code) }}
-                  </li>
-                </ul>
+                    {{ t("logsClearConfirm") }}
+                  </button>
+                  <button
+                    class="pe-btn pe-btn-secondary pe-btn-sm"
+                    type="button"
+                    @click="logsClearConfirm = false"
+                  >
+                    {{ t("ruleCancel") }}
+                  </button>
+                </div>
                 <button
-                  class="mt-4 rounded-xl border border-line-strong px-3 py-2 text-sm font-medium transition-colors hover:bg-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                  v-else
+                  class="pe-btn pe-btn-secondary pe-btn-sm"
                   type="button"
                   @click="clearLogs"
                 >
-                  {{
-                    logsClearConfirm ? t("logsClearConfirm") : t("logsClear")
-                  }}
+                  {{ t("logsClear") }}
                 </button>
               </div>
-            </section>
+              <p v-if="logs.length === 0" class="pe-logs-empty">
+                {{ t("logsEmpty") }}
+              </p>
+              <ul v-else class="pe-log-list">
+                <li
+                  v-for="(entry, index) in reversedLogs"
+                  :key="`${entry.timestamp}-${index}`"
+                  class="pe-log-row"
+                >
+                  <time class="pe-log-time">
+                    {{ formatTimestamp(entry.timestamp) }}
+                  </time>
+                  <div class="pe-log-main">
+                    <div class="pe-log-title">
+                      <strong>{{ logRuleLabel(entry) }}</strong>
+                      <span class="pe-badge" :class="logStatusClass(entry)">
+                        {{ logStatusLabel(entry) }}
+                      </span>
+                    </div>
+                    <div class="pe-log-meta">
+                      <span class="pe-log-host">{{ entry.host }}</span>
+                      <span class="pe-log-result">
+                        {{ translateResultCode(language(), entry.code) }}
+                      </span>
+                    </div>
+                  </div>
+                  <details class="pe-log-tech pe-details">
+                    <summary>{{ t("ruleDiagnosticsDetails") }}</summary>
+                    <code>{{ logTechnicalDetails(entry) }}</code>
+                  </details>
+                </li>
+              </ul>
+            </div>
+          </section>
 
-            <!-- About & data -->
-            <section v-else class="space-y-4" aria-labelledby="about-heading">
+          <!-- About -->
+          <section v-else aria-labelledby="about-heading">
+            <header class="pe-page-head">
               <div>
-                <h2 id="about-heading" class="text-lg font-semibold">
-                  {{ t("rulesVersionTitle") }}
-                </h2>
+                <h1 id="about-heading" class="pe-page-title">
+                  {{ t("navAbout") }}
+                </h1>
               </div>
+            </header>
 
-              <div
-                v-if="appInfo"
-                class="rounded-2xl border border-line bg-surface p-5"
-              >
-                <dl
-                  class="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[200px_minmax(0,1fr)]"
-                >
-                  <dt class="text-muted">{{ t("appVersionLabel") }}</dt>
-                  <dd>{{ appInfo.appVersion }}</dd>
-                  <dt class="text-muted">{{ t("storageSchemaLabel") }}</dt>
-                  <dd>{{ appInfo.storageSchemaVersion }}</dd>
-                  <dt class="text-muted">{{ t("ruleSchemaLabel") }}</dt>
-                  <dd>{{ appInfo.ruleSchemaVersion }}</dd>
-                  <dt class="text-muted">{{ t("builtinRuleCountLabel") }}</dt>
-                  <dd>{{ appInfo.builtinRuleCount }}</dd>
-                  <dt class="text-muted">{{ t("updateCheckLabel") }}</dt>
-                  <dd class="text-warn">{{ t("updateStatusDisabled") }}</dd>
-                </dl>
-              </div>
-
-              <div class="rounded-2xl border border-line bg-surface p-5">
-                <h3 class="text-sm font-semibold">{{ t("privacyTitle") }}</h3>
-                <p class="mt-2 text-sm leading-relaxed text-muted">
-                  {{ t("privacyNote") }}
-                </p>
-                <div
-                  class="mt-4 rounded-xl border border-danger/40 bg-danger-soft p-4"
-                >
-                  <p class="text-sm font-medium text-danger">
-                    {{ t("clearAllData") }}
-                  </p>
-                  <p class="mt-1 text-xs leading-relaxed text-muted">
-                    {{ t("clearAllHint") }}
-                  </p>
-                  <button
-                    class="mt-3 rounded-xl border border-danger/50 bg-surface px-3 py-2 text-sm font-medium text-danger transition-colors hover:bg-danger-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-                    type="button"
-                    @click="clearAllData"
-                  >
-                    {{
-                      clearAllConfirm ? t("clearAllConfirm") : t("clearAllData")
-                    }}
-                  </button>
+            <div class="pe-group">
+              <h2 class="pe-group-label">{{ t("rulesVersionTitle") }}</h2>
+              <div class="pe-row">
+                <div class="pe-row-copy">
+                  <h3 class="pe-row-title">{{ t("updateCheckLabel") }}</h3>
+                  <p class="pe-row-desc">{{ t("updateStatusDisabled") }}</p>
                 </div>
               </div>
+              <details v-if="appInfo" class="pe-advanced pe-details">
+                <summary>{{ t("advancedInfo") }}</summary>
+                <div class="pe-advanced-body">
+                  <dl class="pe-kv">
+                    <dt>{{ t("appVersionLabel") }}</dt>
+                    <dd>{{ appInfo.appVersion }}</dd>
+                    <dt>{{ t("storageSchemaLabel") }}</dt>
+                    <dd>{{ appInfo.storageSchemaVersion }}</dd>
+                    <dt>{{ t("ruleSchemaLabel") }}</dt>
+                    <dd>{{ appInfo.ruleSchemaVersion }}</dd>
+                    <dt>{{ t("builtinRuleCountLabel") }}</dt>
+                    <dd>{{ appInfo.builtinRuleCount }}</dd>
+                  </dl>
+                </div>
+              </details>
+            </div>
+
+            <section class="pe-group pe-privacy-card">
+              <h2 class="pe-group-label">{{ t("privacyTitle") }}</h2>
+              <div class="pe-privacy-body">
+                <p class="pe-row-desc">{{ t("privacyNote") }}</p>
+              </div>
             </section>
-          </div>
-        </div>
-      </template>
+
+            <div class="pe-danger-card">
+              <div class="pe-danger-copy">
+                <h2 class="pe-danger-title">{{ t("clearAllData") }}</h2>
+                <p class="pe-danger-desc">{{ t("clearAllHint") }}</p>
+              </div>
+              <div v-if="clearAllConfirm" class="pe-confirm-actions">
+                <button
+                  class="pe-btn pe-btn-danger"
+                  type="button"
+                  @click="clearAllData"
+                >
+                  {{ t("clearAllConfirm") }}
+                </button>
+                <button
+                  class="pe-btn pe-btn-secondary"
+                  type="button"
+                  @click="clearAllConfirm = false"
+                >
+                  {{ t("ruleCancel") }}
+                </button>
+              </div>
+              <button
+                v-else
+                class="pe-btn pe-btn-danger"
+                type="button"
+                @click="clearAllData"
+              >
+                {{ t("clearAllData") }}
+              </button>
+            </div>
+          </section>
+        </template>
+      </div>
     </div>
   </main>
 </template>

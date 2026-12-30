@@ -8,6 +8,7 @@ import type {
 import type { ExecutionLogEntry } from "../diagnostics/execution-log";
 import type {
   RuntimeCandidateApplyResult,
+  RuntimeHighlightStatus,
   RuntimeStopPickerStatus,
   RuntimeSummary,
   RuntimeUndoStatus,
@@ -96,6 +97,7 @@ export interface ExtensionResponseData {
   UNDO_LAST_ACTION: RuntimeUndoStatus;
   GET_RULE_SUMMARY: RuntimeSummary;
   APPLY_PAGE_CANDIDATE: RuntimeCandidateApplyResult;
+  HIGHLIGHT_PAGE_CANDIDATE: RuntimeHighlightStatus;
   GET_RULES_OVERVIEW: RuleOverview;
   SET_RULE_ENABLED: { ruleId: string; enabled: boolean };
   UPDATE_USER_RULE: { status: "updated"; ruleId: string };
@@ -120,6 +122,11 @@ export type ExtensionRequest =
   | { type: "UNDO_LAST_ACTION" }
   | { type: "GET_RULE_SUMMARY" }
   | { type: "APPLY_PAGE_CANDIDATE"; candidateId: string }
+  | {
+      type: "HIGHLIGHT_PAGE_CANDIDATE";
+      candidateId: string | null;
+      persistent?: boolean;
+    }
   | { type: "GET_RULES_OVERVIEW" }
   | { type: "SET_RULE_ENABLED"; ruleId: string; enabled: boolean }
   | { type: "UPDATE_USER_RULE"; rule: unknown }

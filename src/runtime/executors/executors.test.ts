@@ -436,6 +436,17 @@ describe("restore-scroll executor", () => {
       code: "NO_SCROLL_LOCK",
     });
 
+    // Hidden horizontal overflow is a common layout pattern, not a scroll lock.
+    document.body.setAttribute("style", "overflow-x: hidden;");
+    const horizontalOnly = executeRestoreScroll(
+      { document, undoManager: new UndoManager() },
+      interactionAction("restore-scroll"),
+    );
+    expect(horizontalOnly).toMatchObject({
+      status: "skipped",
+      code: "NO_SCROLL_LOCK",
+    });
+
     document.body.setAttribute("style", "overflow: hidden;");
     const dialog = document.createElement("div");
     dialog.setAttribute("role", "dialog");

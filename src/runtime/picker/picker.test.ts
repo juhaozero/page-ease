@@ -6,6 +6,10 @@ import {
   transitionPickerState,
 } from "../../core/picker/picker-state";
 import { HIDE_ATTRIBUTE } from "../dom/protection";
+import type {
+  SitePreferences,
+  SitePreferencesPatch,
+} from "../../shared/settings/settings";
 import { UndoManager } from "../undo/undo-manager";
 import {
   createElementPicker,
@@ -145,13 +149,39 @@ describe("element picker", () => {
 
   function makeRepository(): PickerRepository & {
     savedRules: unknown[];
+    sitePreferenceUpdates: Array<{
+      hostname: string;
+      patch: SitePreferencesPatch;
+    }>;
   } {
     const savedRules: unknown[] = [];
+    const sitePreferenceUpdates: Array<{
+      hostname: string;
+      patch: SitePreferencesPatch;
+    }> = [];
     return {
       savedRules,
+      sitePreferenceUpdates,
       async createUserRule(rule: unknown) {
         savedRules.push(rule);
         return { id: (rule as { id: string }).id };
+      },
+      async updateSitePreferences(
+        host: string,
+        patch: SitePreferencesPatch,
+      ): Promise<SitePreferences> {
+        sitePreferenceUpdates.push({ hostname: host, patch });
+        return {
+          hostname: host,
+          enabled: true,
+          configured: true,
+          features: {
+            restoreSelection: false,
+            restoreCopy: false,
+            restoreContextMenu: false,
+            cleanupOverlays: patch.features?.cleanupOverlays === true,
+          },
+        };
       },
     };
   }
@@ -195,6 +225,9 @@ describe("element picker", () => {
       canHideOnce: true,
       canSaveRule: true,
     });
+    expect(shadow.textContent).not.toContain("#promo-banner");
+    expect(shadow.textContent).not.toContain("DIV");
+    expect(shadow.textContent).not.toContain("promo");
     expect(findAction(shadow, "hide-once")?.disabled).toBe(false);
 
     findAction(shadow, "hide-once")!.click();
@@ -336,6 +369,12 @@ describe("element picker", () => {
     await flush();
 
     expect(picker.getState()).toBe("saved");
+    expect(repository.sitePreferenceUpdates).toEqual([
+      {
+        hostname,
+        patch: { features: { cleanupOverlays: true } },
+      },
+    ]);
     expect(repository.savedRules).toHaveLength(1);
     expect(repository.savedRules[0]).toMatchObject({
       schemaVersion: 1,
@@ -360,6 +399,7 @@ describe("element picker", () => {
       document,
       undoManager,
       repository: {
+        ...makeRepository(),
         async createUserRule() {
           throw new Error("storage failed");
         },
@@ -382,5 +422,37 @@ describe("element picker", () => {
       "Couldn't save the rule",
     );
     failingPicker.stop();
+
+    // If enabling the matching site feature fails, no rule is stored.
+    document.body.innerHTML = `<div id="ad-banner-3" class="ad-3">Ad 3</div>`;
+    const blockedRepository = makeRepository();
+    const blockedPicker = createElementPicker({
+      document,
+      undoManager: new UndoManager(),
+      repository: {
+        ...blockedRepository,
+        async updateSitePreferences() {
+          throw new Error("storage failed");
+        },
+      },
+      language: "en",
+      hostname,
+    });
+    blockedPicker.start();
+    const blockedShadow = (
+      document.querySelector('[data-pageease-ui="picker"]') as HTMLElement
+    ).shadowRoot!;
+    clickElement(document.getElementById("ad-banner-3")!);
+    findAction(blockedShadow, "save-rule")!.click();
+    await flush();
+    expect(blockedPicker.getState()).toBe("preview");
+    expect(blockedRepository.savedRules).toHaveLength(0);
+    expect(
+      document.getElementById("ad-banner-3")?.hasAttribute(HIDE_ATTRIBUTE),
+    ).toBe(false);
+    expect(blockedShadow.querySelector(".error")?.textContent).toContain(
+      "Couldn't save the rule",
+    );
+    blockedPicker.stop();
   });
 });

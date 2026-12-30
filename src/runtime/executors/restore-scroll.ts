@@ -77,8 +77,7 @@ function hasScrollLock(element: HTMLElement): boolean {
   const inline = element.style;
   if (
     inline.getPropertyValue("overflow") === "hidden" ||
-    inline.getPropertyValue("overflow-y") === "hidden" ||
-    inline.getPropertyValue("overflow-x") === "hidden"
+    inline.getPropertyValue("overflow-y") === "hidden"
   ) {
     return true;
   }
@@ -88,8 +87,7 @@ function hasScrollLock(element: HTMLElement): boolean {
   const computed = view.getComputedStyle(element);
   const overflow = computed.getPropertyValue("overflow");
   const overflowY = computed.getPropertyValue("overflow-y");
-  const overflowX = computed.getPropertyValue("overflow-x");
-  return [overflow, overflowY, overflowX].some(
+  return [overflow, overflowY].some(
     (value) => value === "hidden" || value === "clip",
   );
 }

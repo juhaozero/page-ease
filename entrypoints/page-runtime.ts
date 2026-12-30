@@ -76,6 +76,14 @@ async function handleRuntimeMessage(
           ok: true,
           data: controller.applyCandidate(message.candidateId),
         };
+      case "PAGE_RUNTIME_HIGHLIGHT_CANDIDATE":
+        return {
+          ok: true,
+          data: controller.highlightCandidate(
+            message.candidateId,
+            message.persistent === true,
+          ),
+        };
     }
   } catch {
     return {

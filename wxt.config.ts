@@ -10,6 +10,9 @@ export default defineConfig({
     permissions: ["storage", "activeTab", "scripting"],
     optional_host_permissions: ["http://*/*", "https://*/*"],
   },
+  zip: {
+    artifactTemplate: "pageease-chrome-mv3-{{version}}.zip",
+  },
   vite: () => ({
     plugins: [tailwindcss()],
   }),

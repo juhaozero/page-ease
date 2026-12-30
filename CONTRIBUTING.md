@@ -6,7 +6,7 @@ Thanks for helping improve PageEase. This project is privacy-first and security-
 
 1. Install Node.js `24.16.0` and pnpm `11.22.0`.
 2. Run `pnpm install`.
-3. Read `docs/PRD.md`, `docs/ARCHITECTURE.md`, `docs/RULES.md`, and `docs/DEVELOPMENT_PLAN.md` for the behavior and safety boundaries.
+3. Read `docs/PRD.md`, `docs/ARCHITECTURE.md`, `docs/RULES.md`, `docs/DEVELOPMENT_PLAN.md`, and `docs/UI_GUIDELINES.md` for the behavior, safety boundaries, and user-facing UX rules.
 4. For site-specific rules, also read `docs/RULE_CONTRIBUTING.md`.
 
 ## Development workflow
@@ -27,6 +27,7 @@ pnpm check:manifest
 - Never add `eval`, `new Function`, remote script loading, `innerHTML` with untrusted page data, or clipboard reads.
 - Do not add required host permissions, `<all_urls>`, `cookies`, `history`, or `webRequest` without an explicit product decision and documentation update. Optional `http://*/*` / `https://*/*` host permissions are allowed only for the explicit auto-mode opt-in flow, must stay in `optional_host_permissions`, and must be removable from the UI.
 - Single-rule and single-action failures must remain isolated and diagnosable.
+- Follow `docs/UI_GUIDELINES.md` for all user-facing copy and interactions: write for end users, keep CSS selectors, DOM paths, class/tag names, and internal signal codes out of default UI, and highlight/locate page elements in the page instead of describing them with technical labels.
 - Add or update unit tests for behavior changes. DOM behavior belongs in jsdom fixture tests.
 
 ## Pull requests

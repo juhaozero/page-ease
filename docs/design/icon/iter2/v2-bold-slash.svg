@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <mask id="v2-gap">
+      <rect width="128" height="128" fill="#fff" />
+      <rect x="42" y="40" width="72" height="62" rx="14" fill="#000" />
+      <line x1="14" y1="14" x2="114" y2="114" stroke="#000" stroke-width="28" stroke-linecap="round" />
+      <line x1="32" y1="30" x2="72" y2="30" stroke="#000" stroke-width="7" stroke-linecap="round" />
+      <line x1="32" y1="40" x2="56" y2="40" stroke="#000" stroke-width="7" stroke-linecap="round" />
+    </mask>
+    <mask id="v2-popup">
+      <rect width="128" height="128" fill="#fff" />
+      <line x1="14" y1="14" x2="114" y2="114" stroke="#000" stroke-width="28" stroke-linecap="round" />
+      <circle cx="89" cy="55" r="2.6" fill="#000" />
+      <circle cx="97" cy="55" r="2.6" fill="#000" />
+    </mask>
+  </defs>
+  <rect x="21" y="17" width="66" height="84" rx="10" fill="#0F6B5C" mask="url(#v2-gap)" />
+  <rect x="49" y="47" width="58" height="48" rx="9" fill="#0F6B5C" mask="url(#v2-popup)" />
+  <line x1="14" y1="14" x2="114" y2="114" stroke="#0F6B5C" stroke-width="20" stroke-linecap="round" />
+</svg>

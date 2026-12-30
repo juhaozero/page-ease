@@ -10,10 +10,10 @@ export const DEFAULT_SETTINGS: Readonly<PageEaseSettings> = Object.freeze({
 });
 
 export const DEFAULT_SITE_FEATURES: Readonly<SiteFeatures> = Object.freeze({
-  restoreSelection: false,
-  restoreCopy: false,
-  restoreContextMenu: false,
-  cleanupOverlays: false,
+  restoreSelection: true,
+  restoreCopy: true,
+  restoreContextMenu: true,
+  cleanupOverlays: true,
 });
 
 export interface PageEaseSettings {

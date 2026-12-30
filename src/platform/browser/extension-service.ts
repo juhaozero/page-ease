@@ -9,6 +9,7 @@ import {
 import { isRuntimeResponse } from "../../shared/messages/runtime-messages";
 import type {
   RuntimeCandidateApplyResult,
+  RuntimeHighlightStatus,
   RuntimeRequest,
   RuntimeResponse,
   RuntimeSummary,
@@ -110,10 +111,7 @@ export function createExtensionService(
         case "GET_RULE_SUMMARY":
           return getRuleSummary(dependencies);
         case "APPLY_PAGE_CANDIDATE": {
-          if (
-            typeof message.candidateId !== "string" ||
-            !/^candidate-\d{1,3}$/.test(message.candidateId)
-          ) {
+          if (!isCandidateId(message.candidateId)) {
             return failure("INVALID_REQUEST");
           }
           const tab = await getActiveTab(dependencies);
@@ -124,6 +122,25 @@ export function createExtensionService(
           });
           if (!response?.ok) return failure("PAGE_RUNTIME_UNAVAILABLE");
           return success(response.data as RuntimeCandidateApplyResult);
+        }
+        case "HIGHLIGHT_PAGE_CANDIDATE": {
+          if (
+            (message.candidateId !== null &&
+              !isCandidateId(message.candidateId)) ||
+            (message.persistent !== undefined &&
+              typeof message.persistent !== "boolean")
+          ) {
+            return failure("INVALID_REQUEST");
+          }
+          const tab = await getActiveTab(dependencies);
+          if (!tab.ok) return tab;
+          const response = await sendRuntimeRequest(dependencies, tab.tabId, {
+            type: "PAGE_RUNTIME_HIGHLIGHT_CANDIDATE",
+            candidateId: message.candidateId,
+            ...(message.persistent === true ? { persistent: true } : {}),
+          });
+          if (!response?.ok) return failure("PAGE_RUNTIME_UNAVAILABLE");
+          return success(response.data as RuntimeHighlightStatus);
         }
         case "GET_RULES_OVERVIEW":
           return success(await buildRuleOverview(dependencies));
@@ -160,7 +177,11 @@ export function createExtensionService(
           if (!Array.isArray(message.rules)) {
             return failure("INVALID_REQUEST");
           }
-          return success(await importRules(dependencies, message.rules));
+          const result = await importRules(dependencies, message.rules);
+          if (result.importedRuleIds.length > 0) {
+            await notifyActiveTabRefresh(dependencies);
+          }
+          return success(result);
         }
         case "EXPORT_RULES":
           return exportRules(dependencies);
@@ -406,7 +427,7 @@ async function exportRules(
 
 function getAppInfo(dependencies: ExtensionServiceDependencies): AppInfo {
   return {
-    appVersion: dependencies.extensionVersion ?? "0.0.0",
+    appVersion: dependencies.extensionVersion ?? "0.0.1",
     storageSchemaVersion: STORAGE_SCHEMA_VERSION,
     ruleSchemaVersion: RULE_SCHEMA_VERSION,
     builtinRuleCount: (dependencies.builtinRules ?? defaultBuiltinRules).length,
@@ -570,6 +591,10 @@ function mapErrorCode(error: unknown): ExtensionErrorCode {
   if (error instanceof UserRuleNotFoundError) return "RULE_NOT_FOUND";
   if (error instanceof UserRuleIdConflictError) return "RULE_ID_CONFLICT";
   return "STORAGE_ERROR";
+}
+
+function isCandidateId(value: unknown): value is string {
+  return typeof value === "string" && /^candidate-\d{1,3}$/.test(value);
 }
 
 type RuntimeStopResult = { status: "stopped" | "not-active" };

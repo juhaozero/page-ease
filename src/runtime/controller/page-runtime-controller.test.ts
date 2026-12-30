@@ -63,7 +63,10 @@ describe("page runtime controller", () => {
       enabled: true,
       manualRulesEnabled: true,
     });
-    await repository.updateSitePreferences("example.com", { enabled: true });
+    await repository.updateSitePreferences("example.com", {
+      enabled: true,
+      features: { cleanupOverlays: true },
+    });
     await repository.createUserRule(manualRule(".ad-banner"));
 
     const controller = createPageRuntimeController({
@@ -101,6 +104,19 @@ describe("page runtime controller", () => {
       document.querySelector(".ad-banner")?.getAttribute(HIDE_ATTRIBUTE),
     ).toBe("true");
 
+    await repository.updateSitePreferences("example.com", {
+      features: { cleanupOverlays: false },
+    });
+    const featureDisabled = await controller.refresh();
+    expect(featureDisabled.appliedRuleIds).toEqual([]);
+    expect(
+      document.querySelector(".ad-banner")?.hasAttribute(HIDE_ATTRIBUTE),
+    ).toBe(false);
+
+    await repository.updateSitePreferences("example.com", {
+      features: { cleanupOverlays: true },
+    });
+    await controller.refresh();
     await repository.updateSettings({ manualRulesEnabled: false });
     const disabled = await controller.refresh();
     expect(disabled.appliedRuleIds).toEqual([]);
@@ -116,7 +132,10 @@ describe("page runtime controller", () => {
       enabled: true,
       manualRulesEnabled: true,
     });
-    await repository.updateSitePreferences("example.com", { enabled: true });
+    await repository.updateSitePreferences("example.com", {
+      enabled: true,
+      features: { cleanupOverlays: true },
+    });
     await repository.createUserRule(manualRule(".ad-banner"));
     const controller = createPageRuntimeController({
       document,
@@ -153,7 +172,10 @@ describe("page runtime controller", () => {
       enabled: true,
       manualRulesEnabled: true,
     });
-    await repository.updateSitePreferences("example.com", { enabled: true });
+    await repository.updateSitePreferences("example.com", {
+      enabled: true,
+      features: { cleanupOverlays: true },
+    });
     await repository.createUserRule(manualRule(".ad-banner"));
 
     const controller = createPageRuntimeController({
@@ -189,7 +211,10 @@ describe("page runtime controller", () => {
       manualRulesEnabled: true,
       executionLogsEnabled: true,
     });
-    await base.updateSitePreferences("example.com", { enabled: true });
+    await base.updateSitePreferences("example.com", {
+      enabled: true,
+      features: { cleanupOverlays: true },
+    });
     await base.createUserRule(manualRule(".ad-banner"));
     const repository = {
       ...base,
@@ -215,7 +240,10 @@ describe("page runtime controller", () => {
       enabled: true,
       manualRulesEnabled: true,
     });
-    await repository.updateSitePreferences("example.com", { enabled: true });
+    await repository.updateSitePreferences("example.com", {
+      enabled: true,
+      features: { cleanupOverlays: true },
+    });
     await repository.createUserRule({
       ...manualRule("#promo-banner", "manual-example-test"),
       name: "Manual hide on this site (example.com)",
@@ -464,9 +492,10 @@ describe("page runtime controller", () => {
       id: "candidate-1",
       kind: "blocking-overlay",
       confidence: "high",
-      selector: "#promo-overlay",
       autoEligible: true,
     });
+    expect(summary.candidates[0]).not.toHaveProperty("selector");
+    expect(summary.candidates[0]).not.toHaveProperty("signals");
     expect(overlay.hasAttribute(HIDE_ATTRIBUTE)).toBe(false);
 
     const applied = controller.applyCandidate("candidate-1");
@@ -520,6 +549,71 @@ describe("page runtime controller", () => {
     });
   });
 
+  it("highlights candidates on the page without modifying them and clears safely", async () => {
+    document.body.innerHTML = `
+      <main>Article</main>
+      <div id="promo-overlay" class="promo-overlay" style="position: fixed; z-index: 9999;">Promo</div>
+    `;
+    const overlay = document.getElementById("promo-overlay")!;
+    vi.spyOn(overlay, "getBoundingClientRect").mockReturnValue({
+      left: 100,
+      top: 120,
+      width: 300,
+      height: 200,
+      right: 400,
+      bottom: 320,
+      x: 100,
+      y: 120,
+      toJSON: () => ({}),
+    });
+    const repository = createEnabledRepository();
+    await repository.updateSettings({ language: "en" });
+    const controller = createPageRuntimeController({
+      document,
+      repository,
+      url: "https://example.com/",
+    });
+    await controller.activate();
+
+    expect(controller.highlightCandidate("candidate-1")).toEqual({
+      status: "highlighted",
+    });
+    const host = document.querySelector(
+      '[data-pageease-ui="candidate-highlight"]',
+    ) as HTMLElement;
+    expect(host).not.toBeNull();
+    const highlight = host.shadowRoot!.querySelector<HTMLElement>(
+      '[data-role="highlight"]',
+    );
+    expect(highlight?.style.left).toBe("100px");
+    expect(highlight?.style.top).toBe("120px");
+    expect(highlight?.style.width).toBe("300px");
+    expect(highlight?.style.height).toBe("200px");
+    expect(overlay.hasAttribute(HIDE_ATTRIBUTE)).toBe(false);
+
+    // The highlight overlay is PageEase UI and must not become a candidate.
+    expect(controller.getSummary().candidates).toHaveLength(1);
+
+    expect(controller.highlightCandidate(null)).toEqual({ status: "cleared" });
+    expect(
+      document.querySelector('[data-pageease-ui="candidate-highlight"]'),
+    ).toBeNull();
+
+    expect(controller.highlightCandidate("candidate-1")).toEqual({
+      status: "highlighted",
+    });
+    expect(controller.highlightCandidate("candidate-1", true)).toEqual({
+      status: "highlighted",
+    });
+    overlay.remove();
+    expect(controller.highlightCandidate("candidate-1")).toEqual({
+      status: "not-found",
+    });
+    expect(controller.highlightCandidate("candidate-99")).toEqual({
+      status: "not-found",
+    });
+  });
+
   it("saves a picker rule and applies it after a simulated reload", async () => {
     document.body.innerHTML = `<div id="promo-banner" class="promo">Promo</div>`;
     const repository = createEnabledRepository();
@@ -555,6 +649,9 @@ describe("page runtime controller", () => {
 
     const saved = await repository.getUserRules();
     expect(saved.records).toHaveLength(1);
+    expect(await repository.getSitePreferences("example.com")).toMatchObject({
+      features: { cleanupOverlays: true },
+    });
     expect(saved.records[0]?.rule).toMatchObject({
       matches: [{ host: "example.com", includeSubdomains: false }],
       actions: [

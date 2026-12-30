@@ -7,6 +7,7 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_SITE_FEATURES,
   type PageEaseSettings,
+  type SiteFeatures,
   type SitePreferences,
 } from "../../shared/settings/settings";
 import { HIDE_ATTRIBUTE } from "../dom/protection";
@@ -79,6 +80,19 @@ function site(overrides: Partial<SitePreferences> = {}): SitePreferences {
   };
 }
 
+const NO_SITE_FEATURES: SiteFeatures = {
+  restoreSelection: false,
+  restoreCopy: false,
+  restoreContextMenu: false,
+  cleanupOverlays: false,
+};
+
+function siteWithFeatures(
+  features: Partial<SitePreferences["features"]>,
+): SitePreferences {
+  return site({ features: { ...NO_SITE_FEATURES, ...features } });
+}
+
 beforeEach(() => {
   document.head.innerHTML = "";
   document.body.innerHTML = "";
@@ -109,10 +123,11 @@ describe("rule runner gating", () => {
     document.body.innerHTML = `<div class="user-rule"></div>`;
     const rules = load([], [userRecord("user-rule")]);
     const url = "https://example.com/";
+    const cleanupOn = siteWithFeatures({ cleanupOverlays: true });
 
     const disabled = runRules(document, url, rules, new UndoManager(), {
       settings: settings({ manualRulesEnabled: false }),
-      sitePreferences: site(),
+      sitePreferences: cleanupOn,
     });
     expect(disabled.results).toEqual([]);
     expect(
@@ -121,10 +136,63 @@ describe("rule runner gating", () => {
 
     const enabled = runRules(document, url, rules, new UndoManager(), {
       settings: settings({ manualRulesEnabled: true }),
-      sitePreferences: site(),
+      sitePreferences: cleanupOn,
     });
     expect(enabled.results).toMatchObject([
       { ruleId: "user-rule", actionId: "hide", status: "applied" },
+    ]);
+    expect(
+      document.querySelector(".user-rule")?.getAttribute(HIDE_ATTRIBUTE),
+    ).toBe("true");
+  });
+
+  it("gates user rules by the matching site feature", () => {
+    document.body.innerHTML = `<div class="user-rule" style="user-select:none">x</div>`;
+    const rules = load(
+      [],
+      [
+        userRecord("user-rule", {
+          matches: [{ host: "example.com" }],
+          actions: [
+            { id: "restore", type: "restore-selection", enabled: true },
+            {
+              id: "hide",
+              type: "hide-element",
+              selector: ".user-rule",
+              enabled: true,
+            },
+          ],
+        }),
+      ],
+    );
+    const url = "https://example.com/";
+
+    const featuresOff = runRules(document, url, rules, new UndoManager(), {
+      settings: settings(),
+      sitePreferences: site({ features: { ...NO_SITE_FEATURES } }),
+    });
+    expect(featuresOff.results).toEqual([]);
+    expect(
+      document.querySelector(".user-rule")?.hasAttribute(HIDE_ATTRIBUTE),
+    ).toBe(false);
+
+    const selectionOnly = runRules(document, url, rules, new UndoManager(), {
+      settings: settings(),
+      sitePreferences: siteWithFeatures({ restoreSelection: true }),
+    });
+    expect(selectionOnly.results.map((result) => result.actionId)).toEqual([
+      "restore",
+    ]);
+    expect(
+      document.querySelector(".user-rule")?.hasAttribute(HIDE_ATTRIBUTE),
+    ).toBe(false);
+
+    const cleanupOnly = runRules(document, url, rules, new UndoManager(), {
+      settings: settings(),
+      sitePreferences: siteWithFeatures({ cleanupOverlays: true }),
+    });
+    expect(cleanupOnly.results.map((result) => result.actionId)).toEqual([
+      "hide",
     ]);
     expect(
       document.querySelector(".user-rule")?.getAttribute(HIDE_ATTRIBUTE),
@@ -144,7 +212,7 @@ describe("rule runner gating", () => {
 
     const featureOff = runRules(document, url, rules, new UndoManager(), {
       settings: settings({ autoRepairEnabled: true }),
-      sitePreferences: site(),
+      sitePreferences: site({ features: { ...NO_SITE_FEATURES } }),
     });
     expect(featureOff.results).toEqual([]);
 
@@ -183,9 +251,7 @@ describe("rule runner gating", () => {
       new UndoManager(),
       {
         settings: settings({ autoRepairEnabled: true }),
-        sitePreferences: site({
-          features: { ...DEFAULT_SITE_FEATURES, cleanupOverlays: true },
-        }),
+        sitePreferences: siteWithFeatures({ cleanupOverlays: true }),
       },
     );
     expect(disabled.results.map((result) => result.actionId)).toEqual(["hide"]);
@@ -197,9 +263,7 @@ describe("rule runner gating", () => {
       new UndoManager(),
       {
         settings: settings({ autoRepairEnabled: true }),
-        sitePreferences: site({
-          features: { ...DEFAULT_SITE_FEATURES, restoreSelection: true },
-        }),
+        sitePreferences: siteWithFeatures({ restoreSelection: true }),
       },
     );
     expect(selection.results.map((result) => result.actionId)).toEqual([
@@ -246,7 +310,7 @@ describe("rule runner execution", () => {
       new UndoManager(),
       {
         settings: settings(),
-        sitePreferences: site(),
+        sitePreferences: siteWithFeatures({ cleanupOverlays: true }),
       },
     );
 
@@ -308,7 +372,7 @@ describe("rule runner execution", () => {
       new UndoManager(),
       {
         settings: settings(),
-        sitePreferences: site(),
+        sitePreferences: siteWithFeatures({ cleanupOverlays: true }),
       },
     );
 
@@ -355,7 +419,7 @@ describe("rule runner execution", () => {
       new UndoManager(),
       {
         settings: settings(),
-        sitePreferences: site(),
+        sitePreferences: siteWithFeatures({ cleanupOverlays: true }),
       },
     );
 
@@ -393,7 +457,7 @@ describe("rule runner execution", () => {
       undoManager,
       {
         settings: settings(),
-        sitePreferences: site(),
+        sitePreferences: siteWithFeatures({ cleanupOverlays: true }),
         allowRemoveElement: true,
       },
     );

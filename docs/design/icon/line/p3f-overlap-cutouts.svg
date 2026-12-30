@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <mask id="p3f-page">
+      <rect width="128" height="128" fill="#fff" />
+      <line x1="16" y1="16" x2="112" y2="112" stroke="#000" stroke-width="21" stroke-linecap="round" />
+      <rect x="44" y="42" width="66" height="58" rx="14" fill="#000" />
+      <line x1="31" y1="36" x2="68" y2="36" stroke="#000" stroke-width="6.5" stroke-linecap="round" />
+      <line x1="31" y1="52" x2="52" y2="52" stroke="#000" stroke-width="6.5" stroke-linecap="round" />
+      <line x1="31" y1="68" x2="46" y2="68" stroke="#000" stroke-width="6.5" stroke-linecap="round" />
+    </mask>
+    <mask id="p3f-popup">
+      <rect width="128" height="128" fill="#fff" />
+      <line x1="16" y1="16" x2="112" y2="112" stroke="#000" stroke-width="21" stroke-linecap="round" />
+      <circle cx="88" cy="58" r="2.6" fill="#000" />
+      <circle cx="95" cy="58" r="2.6" fill="#000" />
+    </mask>
+  </defs>
+  <rect x="21" y="19" width="64" height="82" rx="10" fill="#0F6B5C" mask="url(#p3f-page)" />
+  <rect x="49" y="47" width="58" height="48" rx="10" fill="#0F6B5C" mask="url(#p3f-popup)" />
+  <line x1="16" y1="16" x2="112" y2="112" stroke="#0F6B5C" stroke-width="12" stroke-linecap="round" />
+</svg>
