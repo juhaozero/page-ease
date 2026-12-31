@@ -761,7 +761,9 @@ function bannerText(current: Banner): string {
       <div
         v-if="banner"
         class="pe-banner"
-        :class="banner.kind === 'error' ? 'pe-banner-error' : 'pe-banner-success'"
+        :class="
+          banner.kind === 'error' ? 'pe-banner-error' : 'pe-banner-success'
+        "
         :role="banner.kind === 'error' ? 'alert' : 'status'"
       >
         {{ bannerText(banner) }}
